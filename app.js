@@ -3040,6 +3040,8 @@ document.addEventListener('keydown', function(e) {
 });
 
 document.addEventListener('DOMContentLoaded', function() {
+    bindMitatSplitHandle();
+
     // Load kick plate setting
     const kickPlateEnabled = localStorage.getItem('kickPlateEnabled');
     if (kickPlateEnabled !== null) {
@@ -12595,6 +12597,105 @@ function showMitatSplitMessage(message) {
     if (container) container.innerHTML = '';
     if (sidebar) sidebar.innerHTML = '';
     if (panel) panel.innerHTML = `<p class="text-muted text-center">${message}</p>`;
+    applyMitatSidebarWidth(readMitatSidebarWidth(), false);
+}
+
+const MITAT_SIDEBAR_WIDTH_KEY = 'mitatSidebarWidth';
+const MITAT_SIDEBAR_DEFAULT = 230;
+const MITAT_SIDEBAR_MIN = 180;
+const MITAT_PANEL_MIN = 280;
+const MITAT_SIDEBAR_STEP = 16;
+
+function readMitatSidebarWidth() {
+    const width = parseInt(localStorage.getItem(MITAT_SIDEBAR_WIDTH_KEY) || '', 10);
+    return Number.isFinite(width) ? width : MITAT_SIDEBAR_DEFAULT;
+}
+
+function mitatSidebarWidthLimits(layout) {
+    const handle = layout.querySelector('.mitat-split-handle');
+    const handleWidth = handle ? handle.offsetWidth : 0;
+    const room = layout.clientWidth - MITAT_PANEL_MIN - handleWidth;
+    if (room < MITAT_SIDEBAR_MIN) return null;
+    return { min: MITAT_SIDEBAR_MIN, max: room };
+}
+
+function applyMitatSidebarWidth(width, persist) {
+    const layout = document.querySelector('.mitat-split-layout');
+    if (!layout) return;
+    const limits = mitatSidebarWidthLimits(layout);
+    let next = Math.round(width);
+    if (!Number.isFinite(next)) next = MITAT_SIDEBAR_DEFAULT;
+    next = Math.max(MITAT_SIDEBAR_MIN, next);
+    if (limits) next = Math.min(limits.max, next);
+    layout.style.setProperty('--mitat-sidebar-width', `${next}px`);
+    const handle = document.getElementById('mitatSplitHandle');
+    if (handle) {
+        handle.setAttribute('aria-valuemin', String(MITAT_SIDEBAR_MIN));
+        handle.setAttribute('aria-valuenow', String(next));
+        if (limits) handle.setAttribute('aria-valuemax', String(Math.round(limits.max)));
+    }
+    if (!persist) return;
+    try {
+        localStorage.setItem(MITAT_SIDEBAR_WIDTH_KEY, String(next));
+    } catch (error) {
+        // leveys jää muistiin vain tälle sivulataukselle
+    }
+}
+
+function bindMitatSplitHandle() {
+    const handle = document.getElementById('mitatSplitHandle');
+    if (!handle || handle.dataset.bound === '1') return;
+    handle.dataset.bound = '1';
+    applyMitatSidebarWidth(readMitatSidebarWidth(), false);
+
+    let drag = null;
+
+    handle.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0 || window.innerWidth <= 768) return;
+        const sidebar = document.getElementById('mitatJobSidebar');
+        if (!sidebar) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        handle.classList.add('is-dragging');
+        document.body.classList.add('mitat-split-dragging');
+        drag = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startWidth: sidebar.getBoundingClientRect().width
+        };
+    });
+
+    handle.addEventListener('pointermove', (event) => {
+        if (!drag || event.pointerId !== drag.pointerId) return;
+        applyMitatSidebarWidth(drag.startWidth + event.clientX - drag.startX, false);
+    });
+
+    const endDrag = (event) => {
+        if (!drag || event.pointerId !== drag.pointerId) return;
+        drag = null;
+        handle.classList.remove('is-dragging');
+        document.body.classList.remove('mitat-split-dragging');
+        const sidebar = document.getElementById('mitatJobSidebar');
+        if (sidebar) applyMitatSidebarWidth(sidebar.getBoundingClientRect().width, true);
+    };
+
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+
+    handle.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        if (window.innerWidth <= 768) return;
+        event.preventDefault();
+        const sidebar = document.getElementById('mitatJobSidebar');
+        if (!sidebar) return;
+        const delta = event.key === 'ArrowRight' ? MITAT_SIDEBAR_STEP : -MITAT_SIDEBAR_STEP;
+        applyMitatSidebarWidth(sidebar.getBoundingClientRect().width + delta, true);
+    });
+
+    window.addEventListener('resize', () => {
+        if (drag || window.innerWidth <= 768) return;
+        applyMitatSidebarWidth(readMitatSidebarWidth(), false);
+    });
 }
 
 function setupMitatSplitLayout() {
@@ -12602,6 +12703,7 @@ function setupMitatSplitLayout() {
     const sidebar = document.getElementById('mitatJobSidebar');
     const panel = document.getElementById('mitatJobPanel');
     if (!container || !sidebar || !panel) return;
+    applyMitatSidebarWidth(readMitatSidebarWidth(), false);
 
     const jobSections = Array.from(container.querySelectorAll('.mitat-job-section'));
     if (jobSections.length === 0) return;
