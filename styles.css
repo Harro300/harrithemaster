@@ -3624,6 +3624,49 @@ body.dark-mode .koe-stage-bar.is-done {
     gap: 6px;
 }
 
+.kuorma-share-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.kuorma-share {
+    display: grid;
+    grid-template-columns: 7.2rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+}
+
+.kuorma-share-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.kuorma-share-track {
+    display: block;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--border-color);
+    overflow: hidden;
+}
+
+.kuorma-share-fill {
+    display: block;
+    height: 100%;
+    max-width: 100%;
+    border-radius: 999px;
+    background: var(--text-primary);
+}
+
+.kuorma-share-value {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    text-align: right;
+    white-space: nowrap;
+}
+
 .mitat-inputs-row {
     display: flex;
     justify-content: space-between;
@@ -4194,7 +4237,7 @@ body.dark-mode .scan-pdf-preview-canvas {
     border: 1px solid var(--border-color);
     border-radius: 12px;
     background: var(--bg-primary);
-    max-width: 280px;
+    max-width: 420px;
 }
 
 .kk-load-preview-row {

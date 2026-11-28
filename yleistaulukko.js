@@ -9,6 +9,7 @@
         { key: 'ship', label: 'Lähetyspvm' },
         { key: 'job', label: 'Työnro' },
         { key: 'recipient', label: 'Tilauksen vastaanottaja' },
+        { key: 'start', label: 'Aloitus' },
         { key: 'count', label: 'Kpl' },
         { key: 'units', label: 'Yksiköt' },
         { key: 'saha', label: 'Saha+työstö' },
@@ -122,6 +123,7 @@
         return {
             week: String(source.week || ''),
             recipient: String(source.recipient || ''),
+            start: String(source.start || ''),
             hitsaus: workerList(source.hitsaus),
             listotus: workerList(source.listotus)
         };
@@ -130,11 +132,12 @@
     function storeEntry(sheet, jobNumber, entry) {
         const stored = {
             week: entry.week,
-            recipient: entry.recipient
+            recipient: entry.recipient,
+            start: entry.start
         };
         if (entry.hitsaus.length) stored.hitsaus = entry.hitsaus;
         if (entry.listotus.length) stored.listotus = entry.listotus;
-        if (stored.week || stored.recipient || stored.hitsaus || stored.listotus) sheet[jobNumber] = stored;
+        if (stored.week || stored.recipient || stored.start || stored.hitsaus || stored.listotus) sheet[jobNumber] = stored;
         else delete sheet[jobNumber];
         writeSheet(sheet);
     }
@@ -215,6 +218,7 @@
                 jobNumber: String(jobNumber),
                 week: String(meta.week || ''),
                 recipient: String(meta.recipient || ''),
+                start: String(meta.start || ''),
                 hitsausWorkers: workerList(meta.hitsaus),
                 ship: typeof getJobEffectiveShipDate === 'function'
                     ? getJobEffectiveShipDate(jobNumber, jobShipDates, jobBlocks)
@@ -546,6 +550,12 @@
         recipientCell.appendChild(recipientRow);
         row.appendChild(recipientCell);
 
+        const startCell = document.createElement('td');
+        startCell.appendChild(textInput(job.start, 'Aloituspäivä ' + job.jobNumber, (value) => {
+            saveMeta(job.jobNumber, 'start', value);
+        }));
+        row.appendChild(startCell);
+
         row.appendChild(textCell(job.total, 'yt-number'));
         row.appendChild(textCell(job.units == null ? '' : job.units, 'yt-number'));
         row.appendChild(stageCell(job.stages.saha));
@@ -577,6 +587,7 @@
 
     function appendProductCells(row, product) {
         row.appendChild(textCell(product.name, 'yt-product-name'));
+        row.appendChild(textCell(''));
         row.appendChild(textCell('1', 'yt-number'));
         row.appendChild(textCell(product.units == null ? '' : product.units, 'yt-number'));
         row.appendChild(productStage(product.sahattu));

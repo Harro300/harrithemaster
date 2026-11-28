@@ -4959,24 +4959,7 @@ function updateKuormaButton() {
     const quote = api.loadQuote(currentKuormaParts());
     const minutes = quote.kokoonpano;
     button.textContent = typeof minutes === 'number' ? ('Kuorma ' + minutes + ' min') : 'Kuorma';
-    const rows = [
-        ['saha', 'Saha'],
-        ['hitsaus', 'Hitsaus'],
-        ['maalaus', 'Maalaus'],
-        ['kokoonpano', 'Kokoonpano']
-    ];
-    panel.replaceChildren();
-    rows.forEach((entry) => {
-        const row = document.createElement('div');
-        row.className = 'kk-load-preview-row';
-        const name = document.createElement('span');
-        name.textContent = entry[1];
-        const value = document.createElement('span');
-        const amount = quote[entry[0]];
-        value.textContent = typeof amount === 'number' ? (amount + ' min') : '—';
-        row.append(name, value);
-        panel.appendChild(row);
-    });
+    panel.innerHTML = renderKuormaShareBars(quote);
 }
 
 function toggleKuormaTulokset() {
@@ -11460,7 +11443,7 @@ function adoptListotusAssignments(people) {
         }
         delete entry.listotus;
         delete entry.hitsaus;
-        if (!entry.week && !entry.recipient) {
+        if (!entry.week && !entry.recipient && !entry.start) {
             delete sheet[jobNumber];
         }
         sheetChanged = true;
@@ -16692,6 +16675,30 @@ function formatKuormaMinutes(amount) {
     return typeof amount === 'number' ? (amount + ' min') : '—';
 }
 
+function kuormaMinutes(amount) {
+    return typeof amount === 'number' && amount > 0 ? amount : 0;
+}
+
+function renderKuormaShareBars(kuorma) {
+    const parts = [
+        { label: 'Saha', raw: kuorma.saha },
+        { label: 'Hitsaus', raw: kuorma.hitsaus },
+        { label: 'Maalaus', raw: kuorma.maalaus },
+        { label: 'Kokoonpano', raw: kuorma.kokoonpano }
+    ].map((part) => ({ label: part.label, minutes: kuormaMinutes(part.raw), text: formatKuormaMinutes(part.raw) }));
+    const total = parts.reduce((sum, part) => sum + part.minutes, 0);
+    return `<div class="kuorma-share-list">${parts.map((part) => {
+        const share = total > 0 ? Math.min(100, (part.minutes / total) * 100) : 0;
+        return `<div class="kuorma-share">
+            <span class="kuorma-share-label">${part.label}</span>
+            <span class="kuorma-share-track" role="img" aria-label="${part.label} ${part.text}">
+                <span class="kuorma-share-fill" style="width:${share}%"></span>
+            </span>
+            <span class="kuorma-share-value">${part.text}</span>
+        </div>`;
+    }).join('')}</div>`;
+}
+
 function showMitatItemKuorma(jobNumber, itemName) {
     if (!isKuormaKoeJob(jobNumber)) return;
     const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
@@ -16701,14 +16708,8 @@ function showMitatItemKuorma(jobNumber, itemName) {
         return;
     }
     const kuorma = item.kuorma || {};
-    const rows = [
-        { label: 'Saha', value: formatKuormaMinutes(kuorma.saha) },
-        { label: 'Hitsaus', value: formatKuormaMinutes(kuorma.hitsaus) },
-        { label: 'Maalaus', value: formatKuormaMinutes(kuorma.maalaus) },
-        { label: 'Kokoonpano', value: formatKuormaMinutes(kuorma.kokoonpano) }
-    ];
     document.getElementById('mitatInputsTitle').textContent = `Kuorma — ${itemName}`;
-    document.getElementById('mitatInputsBody').innerHTML = `<div class="mitat-inputs-list">${renderInputsRows(rows)}</div>`;
+    document.getElementById('mitatInputsBody').innerHTML = renderKuormaShareBars(kuorma);
     bootstrap.Modal.getOrCreateInstance(document.getElementById('mitatInputsModal')).show();
 }
 
@@ -16993,8 +16994,10 @@ function renderHitsausStageBox(stageId, itemName, checked, safeKey, katselu, blo
 function renderHitsausItemCheckpoints(ctx) {
     const stage = itemDepartmentStage(ctx.jobNumber, ctx.itemName);
     const safeKey = sanitizeForAttribute(ctx.checkKey);
+    const hitsattuBlocked = !ctx.katselu && !stage.sahattu && !stage.hitsattu;
     const pieces = [
-        renderHitsausStageBox('sahattu', ctx.itemName, stage.sahattu, safeKey, ctx.katselu, false)
+        renderHitsausStageBox('sahattu', ctx.itemName, stage.sahattu, safeKey, ctx.katselu, false),
+        renderHitsausStageBox('hitsattu', ctx.itemName, stage.hitsattu, safeKey, ctx.katselu, hitsattuBlocked)
     ];
     if (ctx.hasLasilistat) {
         const aria = escapeHtmlText(`Lasilistat tehty ${ctx.itemName}`);
@@ -17002,8 +17005,6 @@ function renderHitsausItemCheckpoints(ctx) {
         const boxClass = ctx.isChecked ? 'preset-checkbox checked' : 'preset-checkbox';
         pieces.push(`<span class="mitat-mini-label">lasilistat</span><div class="${boxClass} mitat-checkpoint-readonly" role="img" aria-label="${aria}">${mark}</div>`);
     }
-    const hitsattuBlocked = !ctx.katselu && !stage.sahattu && !stage.hitsattu;
-    pieces.push(renderHitsausStageBox('hitsattu', ctx.itemName, stage.hitsattu, safeKey, ctx.katselu, hitsattuBlocked));
     return pieces.join('<span class="mitat-checkpoint-separator">/</span>');
 }
 
