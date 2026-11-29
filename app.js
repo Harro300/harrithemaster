@@ -12090,6 +12090,9 @@ function loadMittatView() {
         html += `<button type="button" class="mitat-job-number-btn" data-bs-toggle="dropdown" data-bs-auto-close="outside" onclick="event.stopPropagation();" aria-haspopup="true" aria-expanded="false" aria-label="Työn ${escapeHtmlText(jobNumber)} toiminnot" title="Työn toiminnot">${escapeHtmlText(jobNumber)}</button>`;
         html += `<ul class="dropdown-menu p-2 mitat-job-actions-menu" onclick="event.stopPropagation();">`;
         html += `<li><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showJobDetails('${safeJobAttr}', this)">Tiedot</button></li>`;
+        if (isKuormaKoeJob(jobNumber)) {
+            html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showMitatJobKuorma('${safeJobAttr}', this)">Yhteiskuorma</button></li>`;
+        }
         const shipMenuLabel = jobOwnShipLabel || 'Lähetyspvm';
         html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="openShipDateModal('${safeJobAttr}', '', this)">${escapeHtmlText(shipMenuLabel)}</button></li>`;
         const viewFilter = getMitatJobViewFilter(jobNumber);
@@ -16672,7 +16675,10 @@ async function saveEditedMitatLasilistaMeta(jobNumber, itemName, formEl, context
 }
 
 function formatKuormaMinutes(amount) {
-    return typeof amount === 'number' ? (amount + ' min') : '—';
+    if (typeof amount !== 'number') return '—';
+    const hours = amount / 60;
+    const text = hours.toLocaleString('fi-FI', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    return text + ' h';
 }
 
 function kuormaMinutes(amount) {
@@ -16697,6 +16703,23 @@ function renderKuormaShareBars(kuorma) {
             <span class="kuorma-share-value">${part.text}</span>
         </div>`;
     }).join('')}</div>`;
+}
+
+function showMitatJobKuorma(jobNumber, btn) {
+    if (!isKuormaKoeJob(jobNumber)) return;
+    const menu = btn?.closest('.dropdown-menu');
+    const dropdownToggle = menu?.previousElementSibling;
+    if (dropdownToggle && window.bootstrap?.Dropdown) {
+        bootstrap.Dropdown.getInstance(dropdownToggle)?.hide();
+    }
+    const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
+    const items = mittatData[jobNumber] && typeof mittatData[jobNumber] === 'object'
+        ? Object.values(mittatData[jobNumber])
+        : [];
+    const kuorma = items.reduce((sum, item) => sumKuormaMinutes(sum, item && item.kuorma), {});
+    document.getElementById('mitatInputsTitle').textContent = `Yhteiskuorma — ${jobNumber}`;
+    document.getElementById('mitatInputsBody').innerHTML = renderKuormaShareBars(kuorma);
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('mitatInputsModal')).show();
 }
 
 function showMitatItemKuorma(jobNumber, itemName) {
