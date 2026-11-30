@@ -89,6 +89,7 @@ let isLapivientiView = false;
 let isMateriaaliVarastoView = false;
 let isKuormaKapasiteettiView = false;
 let isYleistaulukkoView = false;
+let isTuotantoketjuView = false;
 let selectedLapivientiWeek = null;
 let lapivientiShowIdentifiers = false;
 let selectedMaaliVarastoWeek = null;
@@ -1311,6 +1312,10 @@ function refreshKoeSurfaces() {
     }
     if (isYleistaulukkoView && window.Yleistaulukko && typeof Yleistaulukko.refresh === 'function') {
         Yleistaulukko.refresh();
+        return;
+    }
+    if (isTuotantoketjuView && window.Tuotantoketju && typeof Tuotantoketju.refresh === 'function') {
+        Tuotantoketju.refresh();
         return;
     }
     const mittatView = document.getElementById('mittatView');
@@ -2966,7 +2971,7 @@ function packingShortcutJobNumber() {
     const mittatView = document.getElementById('mittatView');
     if (!mittatView || mittatView.classList.contains('d-none')) return '';
     if (isKatseluMode()) return '';
-    if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView) return '';
+    if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) return '';
     const openJobs = [];
     mittatView.querySelectorAll('.mitat-job-items').forEach((el) => {
         if (el.style.display === 'none') return;
@@ -3393,6 +3398,7 @@ function switchView(view) {
         isMateriaaliVarastoView = true;
         isKuormaKapasiteettiView = false;
         isYleistaulukkoView = false;
+        isTuotantoketjuView = false;
     }
 
     if (view !== 'mitat' && isMitatPanelFullscreen) {
@@ -3487,6 +3493,7 @@ async function logout() {
     isMateriaaliVarastoView = false;
     isKuormaKapasiteettiView = false;
     isYleistaulukkoView = false;
+    isTuotantoketjuView = false;
     currentCalculator = '';
     updateAdminAccessUI();
     
@@ -7763,12 +7770,12 @@ function showMitatForDisplayOptions() {
 function syncKoeNakymaMenu() {
     const show = isKuormaShownInProduction();
     document.querySelectorAll('input[data-tuotanto-nakyma]').forEach((input) => {
-        if (input.value !== 'kuorma' && input.value !== 'yleistaulukko') return;
+        if (input.value !== 'kuorma' && input.value !== 'yleistaulukko' && input.value !== 'tuotantoketju') return;
         const label = input.closest('label');
         if (label) label.hidden = !show;
     });
     if (show || isWarehouseUser) return;
-    if (!isKuormaKapasiteettiView && !isYleistaulukkoView) return;
+    if (!isKuormaKapasiteettiView && !isYleistaulukkoView && !isTuotantoketjuView) return;
     document.querySelectorAll('input[data-tuotanto-nakyma][value="lista"]').forEach((input) => {
         input.checked = true;
     });
@@ -7777,7 +7784,7 @@ function syncKoeNakymaMenu() {
 
 function setTuotantoNakyma(value) {
     if (isWarehouseUser && value !== 'materiaali') return;
-    if (!isKuormaShownInProduction() && (value === 'kuorma' || value === 'yleistaulukko')) {
+    if (!isKuormaShownInProduction() && (value === 'kuorma' || value === 'yleistaulukko' || value === 'tuotantoketju')) {
         value = 'lista';
         document.querySelectorAll('input[data-tuotanto-nakyma][value="lista"]').forEach((input) => {
             input.checked = true;
@@ -7788,6 +7795,7 @@ function setTuotantoNakyma(value) {
     isMateriaaliVarastoView = value === 'materiaali';
     isKuormaKapasiteettiView = value === 'kuorma';
     isYleistaulukkoView = value === 'yleistaulukko';
+    isTuotantoketjuView = value === 'tuotantoketju';
     closeTuotantoDisplayOptionsMenu();
     showMitatForDisplayOptions();
 }
@@ -10900,21 +10908,24 @@ function buildTuotantoContentSummary(jobNumber, openSections, options) {
 }
 
 function applyTuotantoContentViewUi() {
-    const nakyma = isYleistaulukkoView
-        ? 'yleistaulukko'
-        : (isKuormaKapasiteettiView
-            ? 'kuorma'
-            : (isMateriaaliVarastoView
-                ? 'materiaali'
-                : (isLapivientiView ? 'lapivienti' : (isTuotantoContentView ? 'sisalto' : 'lista'))));
+    const nakyma = isTuotantoketjuView
+        ? 'tuotantoketju'
+        : (isYleistaulukkoView
+            ? 'yleistaulukko'
+            : (isKuormaKapasiteettiView
+                ? 'kuorma'
+                : (isMateriaaliVarastoView
+                    ? 'materiaali'
+                    : (isLapivientiView ? 'lapivienti' : (isTuotantoContentView ? 'sisalto' : 'lista')))));
     document.querySelectorAll('input[data-tuotanto-nakyma]').forEach((input) => {
         input.checked = input.value === nakyma;
     });
-    const overlay = isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView;
+    const overlay = isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView;
     const view = document.getElementById('mittatView');
     if (view) {
         view.classList.toggle('mittat-nakyma-overlay', overlay);
         view.classList.toggle('mittat-nakyma-yleistaulukko', isYleistaulukkoView);
+        view.classList.toggle('mittat-nakyma-tuotantoketju', isTuotantoketjuView);
     }
     const kokoonpanijatBtn = document.getElementById('kokoonpanijatBtn');
     const toolbar = document.getElementById('tuotantoToolbarActions');
@@ -10925,6 +10936,7 @@ function applyTuotantoContentViewUi() {
     const materiaali = document.getElementById('materiaaliVarastoView');
     const kuorma = document.getElementById('kuormaKapasiteettiView');
     const yleistaulukko = document.getElementById('yleistaulukkoView');
+    const tuotantoketju = document.getElementById('tuotantoketjuView');
     if (kokoonpanijatBtn) kokoonpanijatBtn.style.display = overlay ? 'none' : '';
     if (toolbar) toolbar.style.display = (overlay || isKatseluMode()) ? 'none' : '';
     if (searchRow) searchRow.style.display = overlay ? 'none' : '';
@@ -11001,6 +11013,15 @@ function applyTuotantoContentViewUi() {
         } else {
             yleistaulukko.hidden = true;
             if (window.Yleistaulukko) window.Yleistaulukko.unmount(yleistaulukko);
+        }
+    }
+    if (tuotantoketju) {
+        if (isTuotantoketjuView && window.Tuotantoketju) {
+            tuotantoketju.hidden = false;
+            window.Tuotantoketju.mount(tuotantoketju);
+        } else {
+            tuotantoketju.hidden = true;
+            if (window.Tuotantoketju) window.Tuotantoketju.unmount(tuotantoketju);
         }
     }
 }
@@ -11831,7 +11852,7 @@ function appendTekijaBadgesToSidebar(parent, jobNumber) {
 function renderKokoonpanijatBar() {
     const chips = document.getElementById('kokoonpanijatActiveRow');
     if (!chips) return;
-    if (isKatseluMode() || isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView) {
+    if (isKatseluMode() || isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) {
         chips.innerHTML = '';
         chips.hidden = true;
         return;
@@ -12142,7 +12163,7 @@ function loadMittatView() {
 
     renderKokoonpanijatBar();
     applyTuotantoContentViewUi();
-    if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView) return;
+    if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) return;
     
     const showKoeJobs = !!(window.KuormaKapasiteetti
         && typeof KuormaKapasiteetti.isShownInProduction === 'function'

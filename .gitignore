@@ -54,3 +54,4 @@ projects/*/*
 # Kuorma/kapasiteetti-sivu
 !kuorma-kapasiteetti.js
 !yleistaulukko.js
+!tuotantoketju.js
