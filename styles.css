@@ -4164,13 +4164,13 @@ body.dark-mode .scan-pdf-preview-canvas {
 
 .lapivienti-table {
     width: 100%;
-    max-width: 42rem;
+    max-width: 54rem;
     border-collapse: collapse;
     font-size: 0.95rem;
 }
 
 .lapivienti-wrap.is-identifiers .lapivienti-table {
-    max-width: 64rem;
+    max-width: 76rem;
 }
 
 .lapivienti-table th,
@@ -4204,6 +4204,45 @@ body.dark-mode .scan-pdf-preview-canvas {
 }
 
 .lapivienti-tekija-input:focus {
+    outline: 1px solid var(--accent-color);
+    background: var(--bg-primary, #fff);
+}
+
+.lapivienti-pvm-input {
+    width: 8.6rem;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    color: inherit;
+    color-scheme: light;
+    font: inherit;
+    padding: 0;
+    margin: 0;
+}
+
+body.dark-mode .lapivienti-pvm-input {
+    color-scheme: dark;
+}
+
+.lapivienti-pvm-input:focus {
+    outline: 1px solid var(--accent-color);
+    background: var(--bg-primary, #fff);
+}
+
+.lapivienti-huomio-input {
+    width: 12rem;
+    min-width: 8rem;
+    max-width: 18rem;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 0;
+    margin: 0;
+}
+
+.lapivienti-huomio-input:focus {
     outline: 1px solid var(--accent-color);
     background: var(--bg-primary, #fff);
 }

@@ -7861,6 +7861,16 @@ function lapivientiDayKey(date = new Date()) {
     return `${year}-${month}-${day}`;
 }
 
+function isLapivientiDayKey(dayKey) {
+    const match = String(dayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(year, month - 1, day);
+    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
 function getLapivientiEvents() {
     const raw = JSON.parse(localStorage.getItem('lapivientiEvents') || '[]');
     return Array.isArray(raw) ? raw.filter((event) => event && typeof event === 'object' && event.itemKey) : [];
@@ -7906,6 +7916,52 @@ function renameLapivientiTekija(itemKeys, userName) {
     if (!changed) return;
     saveLapivientiEvents(events);
     enqueueLapivientiOp({ type: 'tekija', itemKeys: [...keySet], userName: name });
+    loadMittatView();
+}
+
+function updateLapivientiEventDay(itemKeys, dayKey) {
+    const nextDay = String(dayKey || '');
+    const keySet = new Set((itemKeys || []).map((key) => String(key)));
+    if (!keySet.size || !isLapivientiDayKey(nextDay)) return;
+    if (dayKeySortValue(nextDay) > dayKeySortValue(lapivientiDayKey())) return;
+    const events = getLapivientiEvents();
+    let changed = false;
+    events.forEach((event) => {
+        if (!keySet.has(event.itemKey)) return;
+        if (event.dayKey === nextDay) return;
+        event.dayKey = nextDay;
+        changed = true;
+    });
+    if (!changed) return;
+    saveLapivientiEvents(events);
+    enqueueLapivientiOp({ type: 'day', itemKeys: [...keySet], dayKey: nextDay });
+    loadMittatView();
+}
+
+function lapivientiJoinedNote(notes) {
+    const unique = [];
+    (notes || []).forEach((note) => {
+        const text = String(note || '').trim();
+        if (text && !unique.includes(text)) unique.push(text);
+    });
+    return unique.join(' / ');
+}
+
+function updateLapivientiEventNote(itemKeys, note) {
+    const nextNote = String(note || '').trim();
+    const keySet = new Set((itemKeys || []).map((key) => String(key)));
+    if (!keySet.size) return;
+    const events = getLapivientiEvents();
+    let changed = false;
+    events.forEach((event) => {
+        if (!keySet.has(event.itemKey)) return;
+        if (String(event.note || '').trim() === nextNote) return;
+        event.note = nextNote;
+        changed = true;
+    });
+    if (!changed) return;
+    saveLapivientiEvents(events);
+    enqueueLapivientiOp({ type: 'note', itemKeys: [...keySet], note: nextNote });
     loadMittatView();
 }
 
@@ -7990,6 +8046,7 @@ function normalizeLapivientiEvent(event) {
         dayKey: String(event.dayKey || ''),
         column: event.column === 'ikkuna' ? 'ikkuna' : 'ovi',
         unitCount: Math.max(0, Math.floor(Number(event.unitCount) || 0)),
+        note: String(event.note || '').trim(),
         at: Number.isFinite(at) && at > 0 ? at : 0
     };
 }
@@ -8012,6 +8069,7 @@ function lapivientiEventsKey(events) {
         event.dayKey,
         event.column,
         event.unitCount,
+        event.note || '',
         event.at
     ].join('\t')));
 }
@@ -8050,6 +8108,19 @@ function applyLapivientiOp(events, op) {
         const userName = String(op.userName || '').trim();
         if (!userName || !keys.size) return list;
         return list.map((row) => (keys.has(row.itemKey) ? { ...row, userId: null, userName } : row));
+    }
+    if (op.type === 'day') {
+        const keys = new Set((Array.isArray(op.itemKeys) ? op.itemKeys : []).map((key) => String(key)));
+        const dayKey = String(op.dayKey || '');
+        if (!keys.size || !isLapivientiDayKey(dayKey)) return list;
+        if (dayKeySortValue(dayKey) > dayKeySortValue(lapivientiDayKey())) return list;
+        return list.map((row) => (keys.has(row.itemKey) ? { ...row, dayKey } : row));
+    }
+    if (op.type === 'note') {
+        const keys = new Set((Array.isArray(op.itemKeys) ? op.itemKeys : []).map((key) => String(key)));
+        const note = String(op.note || '').trim();
+        if (!keys.size) return list;
+        return list.map((row) => (keys.has(row.itemKey) ? { ...row, note } : row));
     }
     return list;
 }
@@ -8282,6 +8353,7 @@ function aggregateLapivientiRows(weekKey) {
                 ikkuna: 0,
                 oviYksikot: 0,
                 ikkunaYksikot: 0,
+                notes: [],
                 firstAt: at
             });
         } else if (at != null) {
@@ -8290,6 +8362,7 @@ function aggregateLapivientiRows(weekKey) {
         }
         const row = grouped.get(key);
         row.itemKeys.push(event.itemKey);
+        row.notes.push(event.note);
         const itemName = lapivientiItemNameFromEvent(event);
         const liveItem = itemName ? mittatData[event.jobNumber]?.[itemName] : null;
         const column = liveItem ? lapivientiColumn(liveItem) : event.column;
@@ -8302,7 +8375,12 @@ function aggregateLapivientiRows(weekKey) {
             row.oviYksikot += units;
         }
     });
-    return [...grouped.values()].sort((a, b) => {
+    const rows = [...grouped.values()];
+    rows.forEach((row) => {
+        row.note = lapivientiJoinedNote(row.notes);
+        delete row.notes;
+    });
+    return rows.sort((a, b) => {
         const aDay = dayKeySortValue(a.dayKey);
         const bDay = dayKeySortValue(b.dayKey);
         if (aDay !== bDay) return aDay - bDay;
@@ -8336,6 +8414,7 @@ function listLapivientiDetailRows(weekKey) {
             ikkuna: isWindow ? 1 : 0,
             oviYksikot: isWindow ? 0 : units,
             ikkunaYksikot: isWindow ? units : 0,
+            note: String(event.note || '').trim(),
             at: lapivientiEventAt(event)
         });
     });
@@ -8361,7 +8440,7 @@ function buildLapivientiTableHtml() {
     const weeks = collectLapivientiWeekKeys(weekKey);
     const rows = showIds ? listLapivientiDetailRows(weekKey) : aggregateLapivientiRows(weekKey);
     const labelColspan = showIds ? 4 : 3;
-    const emptyColspan = showIds ? 8 : 7;
+    const emptyColspan = showIds ? 9 : 8;
     let html = `<div class="lapivienti-wrap${showIds ? ' is-identifiers' : ''}">`;
     html += '<div class="lapivienti-header">';
     html += '<h3 class="lapivienti-heading">Läpivienti</h3>';
@@ -8385,13 +8464,14 @@ function buildLapivientiTableHtml() {
     html += '<th scope="col">yksiköt:</th>';
     html += '<th scope="col">ikkuna kpl:</th>';
     html += '<th scope="col">yksiköt:</th>';
+    html += '<th scope="col">Huom.</th>';
     html += '</tr></thead><tbody>';
     if (rows.length === 0) {
         html += `<tr><td colspan="${emptyColspan}" class="lapivienti-empty">Ei merkittyjä tuotteita tällä viikolla.</td></tr>`;
     } else {
         rows.forEach((row) => {
             html += '<tr>';
-            html += `<td>${escapeHtmlText(dayKeyToFinnishDate(row.dayKey))}</td>`;
+            html += `<td>${lapivientiPvmInputHtml(row.dayKey, showIds ? [row.itemKey] : row.itemKeys)}</td>`;
             html += `<td>${escapeHtmlText(row.jobNumber)}</td>`;
             if (showIds) html += `<td>${escapeHtmlText(row.itemName)}</td>`;
             html += `<td>${lapivientiTekijaInputHtml(row.userName, showIds ? [row.itemKey] : row.itemKeys)}</td>`;
@@ -8399,6 +8479,7 @@ function buildLapivientiTableHtml() {
             html += `<td class="lapivienti-num">${row.oviYksikot ? row.oviYksikot : ''}</td>`;
             html += `<td class="lapivienti-num">${row.ikkuna ? row.ikkuna : ''}</td>`;
             html += `<td class="lapivienti-num">${row.ikkunaYksikot ? row.ikkunaYksikot : ''}</td>`;
+            html += `<td>${lapivientiHuomioInputHtml(row.note, showIds ? [row.itemKey] : row.itemKeys)}</td>`;
             html += '</tr>';
         });
     }
@@ -8412,11 +8493,99 @@ function buildLapivientiTableHtml() {
     html += `<td class="lapivienti-num">${oviYksikotTotal}</td>`;
     html += `<td class="lapivienti-num">${ikkunaTotal}</td>`;
     html += `<td class="lapivienti-num">${ikkunaYksikotTotal}</td>`;
+    html += '<td></td>';
     html += '</tr></tfoot></table>';
     html += '<div class="lapivienti-actions">';
     html += '<button type="button" class="btn btn-outline-secondary btn-sm lapivienti-copy-btn" onclick="copyLapivientiTable(this)">Kopioi</button>';
     html += '</div></div>';
     return html;
+}
+
+function lapivientiHuomioInputHtml(note, itemKeys) {
+    const text = String(note || '');
+    const keys = JSON.stringify(Array.isArray(itemKeys) ? itemKeys : []);
+    return `<input type="text" class="lapivienti-huomio-input" value="${escapeHtmlText(text)}" data-original-note="${escapeHtmlText(text)}" data-lapivienti-keys="${escapeHtmlText(keys)}" aria-label="Huom." onblur="commitLapivientiNote(this)" onkeydown="onLapivientiNoteKeydown(event, this)">`;
+}
+
+function onLapivientiNoteKeydown(event, input) {
+    if (!event || !input) return;
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        input.blur();
+        return;
+    }
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    input.dataset.skipCommit = '1';
+    input.value = input.dataset.originalNote || '';
+    input.blur();
+}
+
+function commitLapivientiNote(input) {
+    if (!input) return;
+    if (input.dataset.skipCommit === '1') {
+        delete input.dataset.skipCommit;
+        return;
+    }
+    const nextNote = String(input.value || '').trim();
+    const previous = String(input.dataset.originalNote || '');
+    if (nextNote === previous) {
+        input.value = previous;
+        return;
+    }
+    let keys = [];
+    try {
+        keys = JSON.parse(input.getAttribute('data-lapivienti-keys') || '[]');
+    } catch (error) {
+        input.value = previous;
+        return;
+    }
+    if (!Array.isArray(keys) || !keys.length) {
+        input.value = previous;
+        return;
+    }
+    updateLapivientiEventNote(keys, nextNote);
+}
+
+function lapivientiPvmInputHtml(dayKey, itemKeys) {
+    const day = String(dayKey || '');
+    const keys = JSON.stringify(Array.isArray(itemKeys) ? itemKeys : []);
+    const max = lapivientiDayKey();
+    return `<input type="date" class="lapivienti-pvm-input" value="${escapeHtmlText(day)}" max="${escapeHtmlText(max)}" data-original-day="${escapeHtmlText(day)}" data-lapivienti-keys="${escapeHtmlText(keys)}" aria-label="Päivämäärä" onchange="commitLapivientiDay(this)" onkeydown="onLapivientiPvmKeydown(event, this)">`;
+}
+
+function onLapivientiPvmKeydown(event, input) {
+    if (!event || !input) return;
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        commitLapivientiDay(input);
+        return;
+    }
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    input.value = input.dataset.originalDay || '';
+}
+
+function commitLapivientiDay(input) {
+    if (!input) return;
+    const nextDay = String(input.value || '');
+    const previous = String(input.dataset.originalDay || '');
+    if (!nextDay || nextDay === previous || !isLapivientiDayKey(nextDay) || dayKeySortValue(nextDay) > dayKeySortValue(lapivientiDayKey())) {
+        input.value = previous;
+        return;
+    }
+    let keys = [];
+    try {
+        keys = JSON.parse(input.getAttribute('data-lapivienti-keys') || '[]');
+    } catch (error) {
+        input.value = previous;
+        return;
+    }
+    if (!Array.isArray(keys) || !keys.length) {
+        input.value = previous;
+        return;
+    }
+    updateLapivientiEventDay(keys, nextDay);
 }
 
 function lapivientiTekijaInputHtml(userName, itemKeys) {
@@ -8471,8 +8640,8 @@ function lapivientiTsvCell(value) {
 
 function buildLapivientiTsv(rows, showIds) {
     const header = showIds
-        ? 'pvm:\ttyönro:\tyksilöintitunnus:\ttekijä:\tovi kpl:\tyksiköt:\tikkuna kpl:\tyksiköt:'
-        : 'pvm:\ttyönro:\ttekijä:\tovi kpl:\tyksiköt:\tikkuna kpl:\tyksiköt:';
+        ? 'pvm:\ttyönro:\tyksilöintitunnus:\ttekijä:\tovi kpl:\tyksiköt:\tikkuna kpl:\tyksiköt:\tHuom.'
+        : 'pvm:\ttyönro:\ttekijä:\tovi kpl:\tyksiköt:\tikkuna kpl:\tyksiköt:\tHuom.';
     const lines = [header];
     (rows || []).forEach((row) => {
         const cells = [
@@ -8485,7 +8654,8 @@ function buildLapivientiTsv(rows, showIds) {
             row.ovi ? String(row.ovi) : '',
             row.oviYksikot ? String(row.oviYksikot) : '',
             row.ikkuna ? String(row.ikkuna) : '',
-            row.ikkunaYksikot ? String(row.ikkunaYksikot) : ''
+            row.ikkunaYksikot ? String(row.ikkunaYksikot) : '',
+            row.note || ''
         );
         lines.push(cells.map(lapivientiTsvCell).join('\t'));
     });
@@ -8495,7 +8665,7 @@ function buildLapivientiTsv(rows, showIds) {
     const ikkunaYksikotTotal = (rows || []).reduce((sum, row) => sum + (Number(row.ikkunaYksikot) || 0), 0);
     const totalCells = ['yhteensä', ''];
     if (showIds) totalCells.push('');
-    totalCells.push('', String(oviTotal), String(oviYksikotTotal), String(ikkunaTotal), String(ikkunaYksikotTotal));
+    totalCells.push('', String(oviTotal), String(oviYksikotTotal), String(ikkunaTotal), String(ikkunaYksikotTotal), '');
     lines.push(totalCells.join('\t'));
     return lines.join('\n');
 }
