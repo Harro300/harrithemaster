@@ -3408,6 +3408,9 @@ function switchView(view) {
     if (calculatorScreen) calculatorScreen.classList.add('d-none');
     if (mittatView) mittatView.classList.add('d-none');
     if (paketitView) paketitView.classList.add('d-none');
+    if (view !== 'mitat' && window.Tuotantoketju && typeof Tuotantoketju.close === 'function') {
+        Tuotantoketju.close();
+    }
 
     if (view === 'laskin') {
         if (calculatorScreen) calculatorScreen.classList.remove('d-none');
@@ -3504,6 +3507,7 @@ async function logout() {
     if (paketitView) {
         paketitView.classList.add('d-none');
     }
+    if (window.Tuotantoketju && typeof Tuotantoketju.close === 'function') Tuotantoketju.close();
     document.getElementById('loginScreen').classList.remove('d-none');
     document.getElementById('email').value = '';
     document.getElementById('password').value = '';
@@ -12092,138 +12096,25 @@ function applyFrozenMitatItemOrder(visibleNames, frozenNames, liveSorted) {
 }
 
 // Load and display Mitat view
-function loadMittatView() {
-    const katselu = isKatseluMode();
-    applyTuotantoDisplayModeUi();
-    const container = document.getElementById('mittatContainer');
-    const openState = captureMitatOpenState();
-    const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
-    const checkedMitat = JSON.parse(localStorage.getItem('checkedMitat') || '{}');
-    const checkedKulmalistat = JSON.parse(localStorage.getItem('checkedKulmalistat') || '{}');
-    const checkedPaneelit = JSON.parse(localStorage.getItem('checkedPaneelit') || '{}');
-    const doneMitat = JSON.parse(localStorage.getItem('doneMitat') || '{}');
-    const packedMitat = JSON.parse(localStorage.getItem('packedMitat') || '{}');
-    const hiddenMitatItems = JSON.parse(localStorage.getItem('hiddenMitatItems') || '{}');
-    const jobBlocksAll = JSON.parse(localStorage.getItem('jobBlocks') || '{}');
-    const jobShipDatesAll = JSON.parse(localStorage.getItem('jobShipDates') || '{}');
-    const itemBlocksAll = JSON.parse(localStorage.getItem('itemBlocks') || '{}');
-    let hiddenItemsCount = 0;
-    Object.keys(mittatData).forEach((jobNumber) => {
-        Object.keys(mittatData[jobNumber]).forEach((itemName) => {
-            if (hiddenMitatItems[`${jobNumber}-${itemName}`]) {
-                hiddenItemsCount++;
-            }
-        });
-    });
-    const hitsausOsastoView = isHitsausOsastoView();
-    const checkedHitsattuAll = readJsonMap('checkedHitsattu');
-    if (hitsausOsastoView && isPackingListMode) clearPackingListMode();
-    const togglePackingBtn = document.getElementById('togglePackingListBtn');
-    const toggleSahauslistaBtn = document.getElementById('toggleSahauslistaBtn');
-    const toggleLasilistaPdfBtn = document.getElementById('toggleLasilistaPdfBtn');
-    const toggleKulmalistaPdfBtn = document.getElementById('toggleKulmalistaPdfBtn');
-    const togglePaneeliPdfBtn = document.getElementById('togglePaneeliPdfBtn');
-    const toggleShowHiddenItemsBtn = document.getElementById('toggleShowHiddenItemsBtn');
-    const tuotantoBackupBtn = document.getElementById('tuotantoBackupBtn');
-    if (tuotantoBackupBtn) {
-        tuotantoBackupBtn.style.display = isAdmin ? '' : 'none';
-    }
-    if (togglePackingBtn) {
-        togglePackingBtn.style.display = hitsausOsastoView ? 'none' : '';
-        togglePackingBtn.classList.toggle('btn-primary', !isPackingListMode);
-        togglePackingBtn.classList.toggle('btn-success', isPackingListMode);
-        togglePackingBtn.textContent = isPackingListMode ? '✅ Pakkausluettelo-tila päällä' : '📦 Tee pakkausluettelo';
-    }
-    const isSahauslistaMode = isLasilistaPdfMode || isKulmalistaPdfMode || isPaneeliPdfMode;
-    if (toggleSahauslistaBtn) {
-        toggleSahauslistaBtn.classList.toggle('btn-info', !isSahauslistaMode);
-        toggleSahauslistaBtn.classList.toggle('btn-success', isSahauslistaMode);
-        toggleSahauslistaBtn.textContent = isSahauslistaMode ? '✅ Sahauslista-tila päällä' : 'Tee Sahauslista';
-    }
-    if (toggleLasilistaPdfBtn) {
-        toggleLasilistaPdfBtn.classList.toggle('btn-info', !isLasilistaPdfMode);
-        toggleLasilistaPdfBtn.classList.toggle('btn-success', isLasilistaPdfMode);
-        toggleLasilistaPdfBtn.textContent = isLasilistaPdfMode ? '✅ Lasilistat PDF -tila päällä' : '📄 Lasilistat PDF';
-    }
-    if (toggleKulmalistaPdfBtn) {
-        toggleKulmalistaPdfBtn.classList.toggle('btn-info', !isKulmalistaPdfMode);
-        toggleKulmalistaPdfBtn.classList.toggle('btn-success', isKulmalistaPdfMode);
-        toggleKulmalistaPdfBtn.textContent = isKulmalistaPdfMode ? '✅ Kulmalistat PDF -tila päällä' : '📄 Kulmalistat PDF';
-    }
-    if (togglePaneeliPdfBtn) {
-        togglePaneeliPdfBtn.classList.toggle('btn-info', !isPaneeliPdfMode);
-        togglePaneeliPdfBtn.classList.toggle('btn-success', isPaneeliPdfMode);
-        togglePaneeliPdfBtn.textContent = isPaneeliPdfMode ? '✅ Paneelit PDF -tila päällä' : '📄 Paneelit PDF';
-    }
-    if (toggleShowHiddenItemsBtn) {
-        toggleShowHiddenItemsBtn.classList.toggle('btn-outline-secondary', !isShowingHiddenItems);
-        toggleShowHiddenItemsBtn.classList.toggle('btn-secondary', isShowingHiddenItems);
-        toggleShowHiddenItemsBtn.textContent = isShowingHiddenItems ? `Piilota piilotetut (${hiddenItemsCount})` : `Näytä piilotetut (${hiddenItemsCount})`;
-    }
-
-    renderKokoonpanijatBar();
-    applyTuotantoContentViewUi();
-    if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) return;
-    
-    const showKoeJobs = !!(window.KuormaKapasiteetti
-        && typeof KuormaKapasiteetti.isShownInProduction === 'function'
-        && KuormaKapasiteetti.isShownInProduction());
-    const visibleSourceJobs = Object.keys(mittatData).filter((jobNumber) => showKoeJobs || !isKuormaKoeJob(jobNumber));
-    if (visibleSourceJobs.length === 0) {
-        showMitatSplitMessage('Ei tallennettuja mittoja. Käytä laskimessa "Siirrä"-nappia siirtääksesi tuloksia tänne.');
-        return;
-    }
-    
-    // Build HTML
+function buildMitatJobSectionHtml(jobNumber, ctx) {
+    const mittatData = ctx.mittatData;
+    const checkedMitat = ctx.checkedMitat;
+    const checkedKulmalistat = ctx.checkedKulmalistat;
+    const checkedPaneelit = ctx.checkedPaneelit;
+    const doneMitat = ctx.doneMitat;
+    const packedMitat = ctx.packedMitat;
+    const hiddenMitatItems = ctx.hiddenMitatItems;
+    const jobBlocksAll = ctx.jobBlocksAll;
+    const jobShipDatesAll = ctx.jobShipDatesAll;
+    const itemBlocksAll = ctx.itemBlocksAll;
+    const hitsausOsastoView = !!ctx.hitsausOsastoView;
+    const checkedHitsattuAll = ctx.checkedHitsattuAll;
+    const katselu = !!ctx.katselu;
+    const liveSortedByJob = ctx.liveSortedByJob;
+    const forceExpanded = !!ctx.forceExpanded;
+    const ignorePackedSkip = !!ctx.ignorePackedSkip;
+    const ignoreTekijaSkip = !!ctx.ignoreTekijaSkip;
     let html = '';
-    
-    // Sort job numbers by latest added/updated item timestamp:
-    // oldest first, newest last (newest appears on the bottom row).
-    const getJobLatestTimestamp = (jobNumber) => {
-        const jobData = mittatData[jobNumber];
-        if (!jobData || typeof jobData !== 'object') return Number.NEGATIVE_INFINITY;
-
-        let latestTimestamp = Number.NEGATIVE_INFINITY;
-        let fallbackTimestamp = Number.NEGATIVE_INFINITY;
-
-        Object.values(jobData).forEach((itemData) => {
-            if (!itemData || typeof itemData !== 'object') return;
-
-            // Fallback to latest observed object order when timestamp is missing/invalid.
-            fallbackTimestamp += 1;
-
-            const parsedTimestamp = Date.parse(String(itemData?.timestamp || ''));
-            if (Number.isFinite(parsedTimestamp) && parsedTimestamp > latestTimestamp) {
-                latestTimestamp = parsedTimestamp;
-            }
-        });
-
-        return Number.isFinite(latestTimestamp) ? latestTimestamp : fallbackTimestamp;
-    };
-
-    const jobNumbers = visibleSourceJobs.sort((a, b) => {
-        const aShip = getJobEffectiveShipDate(a, jobShipDatesAll, jobBlocksAll);
-        const bShip = getJobEffectiveShipDate(b, jobShipDatesAll, jobBlocksAll);
-        if (aShip !== bShip) {
-            if (!aShip) return 1;
-            if (!bShip) return -1;
-            return aShip < bShip ? -1 : 1;
-        }
-        const aGreen = jobHasGreenTekija(a);
-        const bGreen = jobHasGreenTekija(b);
-        if (aGreen !== bGreen) return aGreen ? -1 : 1;
-        if (aGreen && bGreen) {
-            const markedDiff = getGreenMarkedAt(b) - getGreenMarkedAt(a);
-            if (markedDiff !== 0) return markedDiff;
-        }
-        const aLatest = getJobLatestTimestamp(a);
-        const bLatest = getJobLatestTimestamp(b);
-        if (aLatest !== bLatest) return aLatest - bLatest;
-        return a.localeCompare(b, 'fi', { numeric: true, sensitivity: 'base' });
-    });
-    
-    const liveSortedByJob = new Map();
-    jobNumbers.forEach(jobNumber => {
         const jobId = `job-${jobNumber.replace(/[^a-zA-Z0-9]/g, '_')}`;
         
         // Check if job has notes
@@ -12240,7 +12131,7 @@ function loadMittatView() {
             if (!passesHidden) return false;
             return matchesMitatSearch(jobNumber, itemName, mittatData[jobNumber][itemName], mitatSearchQuery, jobBlocksAll, itemBlocksAll);
         });
-        if (mitatSearchQuery && searchVisibleNames.length === 0) return;
+        if (mitatSearchQuery && searchVisibleNames.length === 0) return '';
         const visibleItemNames = searchVisibleNames.filter((itemName) =>
             itemMatchesJobViewFilter(jobNumber, itemName, packedMitat, doneMitat, checkedMitat, checkedKulmalistat, checkedPaneelit)
         );
@@ -12257,8 +12148,8 @@ function loadMittatView() {
 
         const isFullyPacked = itemNames.length > 0 &&
             itemNames.every((itemName) => packedMitat[`${jobNumber}-${itemName}`]);
-        if (isFullyPacked) return;
-        if (!jobHasSelectedTekija(jobNumber)) return;
+        if (isFullyPacked && !ignorePackedSkip) return '';
+        if (!ignoreTekijaSkip && !jobHasSelectedTekija(jobNumber)) return '';
 
         const safeJobAttr = sanitizeForAttribute(jobNumber);
         const jobOwnShipLabel = formatShipDateLabel(jobShipDatesAll[jobNumber]);
@@ -12372,7 +12263,7 @@ function loadMittatView() {
         if (isAdmin && !katselu) {
             html += `<button class="mitat-job-delete-btn" onclick="event.stopPropagation(); deleteJobMitat('${jobNumber}')" title="Poista työ">🗑️</button>`;
         }
-        const isSearchExpanded = mitatSearchQuery.length > 0;
+        const isSearchExpanded = forceExpanded || mitatSearchQuery.length > 0;
         html += `<span class="mitat-job-expand-btn"><span class="mitat-toggle-icon${isSearchExpanded ? ' rotated' : ''}" id="${jobId}-icon">${isSearchExpanded ? '▲' : '▼'}</span></span>`;
         html += `</div>`;
         html += `</div>`;
@@ -12732,6 +12623,202 @@ function loadMittatView() {
         
         html += `</div>`; // Close mitat-job-items
         html += `</div>`; // Close mitat-job-section
+    return html;
+}
+
+function buildTuotantoketjuJobCardHtml(jobNumber, osasto) {
+    const key = String(jobNumber || '');
+    let mittatData = {};
+    try {
+        mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
+    } catch (error) {
+        mittatData = {};
+    }
+    if (!mittatData[key] || typeof mittatData[key] !== 'object') return '';
+    const read = (name) => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(name) || '{}');
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch (error) {
+            return {};
+        }
+    };
+    return buildMitatJobSectionHtml(key, {
+        mittatData: mittatData,
+        checkedMitat: read('checkedMitat'),
+        checkedKulmalistat: read('checkedKulmalistat'),
+        checkedPaneelit: read('checkedPaneelit'),
+        doneMitat: read('doneMitat'),
+        packedMitat: read('packedMitat'),
+        hiddenMitatItems: read('hiddenMitatItems'),
+        jobBlocksAll: read('jobBlocks'),
+        jobShipDatesAll: read('jobShipDates'),
+        itemBlocksAll: read('itemBlocks'),
+        hitsausOsastoView: osasto === 'hitsaus',
+        checkedHitsattuAll: read('checkedHitsattu'),
+        katselu: false,
+        liveSortedByJob: new Map(),
+        forceExpanded: true,
+        ignorePackedSkip: true,
+        ignoreTekijaSkip: true
+    });
+}
+
+function loadMittatView() {
+    if (!isTuotantoketjuView && window.Tuotantoketju && typeof Tuotantoketju.releaseHold === 'function') {
+        Tuotantoketju.releaseHold();
+    }
+    const katselu = isKatseluMode();
+    applyTuotantoDisplayModeUi();
+    const container = document.getElementById('mittatContainer');
+    const openState = captureMitatOpenState();
+    const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
+    const checkedMitat = JSON.parse(localStorage.getItem('checkedMitat') || '{}');
+    const checkedKulmalistat = JSON.parse(localStorage.getItem('checkedKulmalistat') || '{}');
+    const checkedPaneelit = JSON.parse(localStorage.getItem('checkedPaneelit') || '{}');
+    const doneMitat = JSON.parse(localStorage.getItem('doneMitat') || '{}');
+    const packedMitat = JSON.parse(localStorage.getItem('packedMitat') || '{}');
+    const hiddenMitatItems = JSON.parse(localStorage.getItem('hiddenMitatItems') || '{}');
+    const jobBlocksAll = JSON.parse(localStorage.getItem('jobBlocks') || '{}');
+    const jobShipDatesAll = JSON.parse(localStorage.getItem('jobShipDates') || '{}');
+    const itemBlocksAll = JSON.parse(localStorage.getItem('itemBlocks') || '{}');
+    let hiddenItemsCount = 0;
+    Object.keys(mittatData).forEach((jobNumber) => {
+        Object.keys(mittatData[jobNumber]).forEach((itemName) => {
+            if (hiddenMitatItems[`${jobNumber}-${itemName}`]) {
+                hiddenItemsCount++;
+            }
+        });
+    });
+    const hitsausOsastoView = isHitsausOsastoView();
+    const checkedHitsattuAll = readJsonMap('checkedHitsattu');
+    const chainHoldsOsasto = !!(isTuotantoketjuView && window.Tuotantoketju
+        && typeof Tuotantoketju.isHoldingOsasto === 'function'
+        && Tuotantoketju.isHoldingOsasto());
+    if (hitsausOsastoView && isPackingListMode && !chainHoldsOsasto) clearPackingListMode();
+    const togglePackingBtn = document.getElementById('togglePackingListBtn');
+    const toggleSahauslistaBtn = document.getElementById('toggleSahauslistaBtn');
+    const toggleLasilistaPdfBtn = document.getElementById('toggleLasilistaPdfBtn');
+    const toggleKulmalistaPdfBtn = document.getElementById('toggleKulmalistaPdfBtn');
+    const togglePaneeliPdfBtn = document.getElementById('togglePaneeliPdfBtn');
+    const toggleShowHiddenItemsBtn = document.getElementById('toggleShowHiddenItemsBtn');
+    const tuotantoBackupBtn = document.getElementById('tuotantoBackupBtn');
+    if (tuotantoBackupBtn) {
+        tuotantoBackupBtn.style.display = isAdmin ? '' : 'none';
+    }
+    if (togglePackingBtn) {
+        togglePackingBtn.style.display = hitsausOsastoView ? 'none' : '';
+        togglePackingBtn.classList.toggle('btn-primary', !isPackingListMode);
+        togglePackingBtn.classList.toggle('btn-success', isPackingListMode);
+        togglePackingBtn.textContent = isPackingListMode ? '✅ Pakkausluettelo-tila päällä' : '📦 Tee pakkausluettelo';
+    }
+    const isSahauslistaMode = isLasilistaPdfMode || isKulmalistaPdfMode || isPaneeliPdfMode;
+    if (toggleSahauslistaBtn) {
+        toggleSahauslistaBtn.classList.toggle('btn-info', !isSahauslistaMode);
+        toggleSahauslistaBtn.classList.toggle('btn-success', isSahauslistaMode);
+        toggleSahauslistaBtn.textContent = isSahauslistaMode ? '✅ Sahauslista-tila päällä' : 'Tee Sahauslista';
+    }
+    if (toggleLasilistaPdfBtn) {
+        toggleLasilistaPdfBtn.classList.toggle('btn-info', !isLasilistaPdfMode);
+        toggleLasilistaPdfBtn.classList.toggle('btn-success', isLasilistaPdfMode);
+        toggleLasilistaPdfBtn.textContent = isLasilistaPdfMode ? '✅ Lasilistat PDF -tila päällä' : '📄 Lasilistat PDF';
+    }
+    if (toggleKulmalistaPdfBtn) {
+        toggleKulmalistaPdfBtn.classList.toggle('btn-info', !isKulmalistaPdfMode);
+        toggleKulmalistaPdfBtn.classList.toggle('btn-success', isKulmalistaPdfMode);
+        toggleKulmalistaPdfBtn.textContent = isKulmalistaPdfMode ? '✅ Kulmalistat PDF -tila päällä' : '📄 Kulmalistat PDF';
+    }
+    if (togglePaneeliPdfBtn) {
+        togglePaneeliPdfBtn.classList.toggle('btn-info', !isPaneeliPdfMode);
+        togglePaneeliPdfBtn.classList.toggle('btn-success', isPaneeliPdfMode);
+        togglePaneeliPdfBtn.textContent = isPaneeliPdfMode ? '✅ Paneelit PDF -tila päällä' : '📄 Paneelit PDF';
+    }
+    if (toggleShowHiddenItemsBtn) {
+        toggleShowHiddenItemsBtn.classList.toggle('btn-outline-secondary', !isShowingHiddenItems);
+        toggleShowHiddenItemsBtn.classList.toggle('btn-secondary', isShowingHiddenItems);
+        toggleShowHiddenItemsBtn.textContent = isShowingHiddenItems ? `Piilota piilotetut (${hiddenItemsCount})` : `Näytä piilotetut (${hiddenItemsCount})`;
+    }
+
+    renderKokoonpanijatBar();
+    applyTuotantoContentViewUi();
+    if (isTuotantoketjuView && container) container.innerHTML = '';
+    if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) return;
+    
+    const showKoeJobs = !!(window.KuormaKapasiteetti
+        && typeof KuormaKapasiteetti.isShownInProduction === 'function'
+        && KuormaKapasiteetti.isShownInProduction());
+    const visibleSourceJobs = Object.keys(mittatData).filter((jobNumber) => showKoeJobs || !isKuormaKoeJob(jobNumber));
+    if (visibleSourceJobs.length === 0) {
+        showMitatSplitMessage('Ei tallennettuja mittoja. Käytä laskimessa "Siirrä"-nappia siirtääksesi tuloksia tänne.');
+        return;
+    }
+    
+    // Build HTML
+    let html = '';
+    
+    // Sort job numbers by latest added/updated item timestamp:
+    // oldest first, newest last (newest appears on the bottom row).
+    const getJobLatestTimestamp = (jobNumber) => {
+        const jobData = mittatData[jobNumber];
+        if (!jobData || typeof jobData !== 'object') return Number.NEGATIVE_INFINITY;
+
+        let latestTimestamp = Number.NEGATIVE_INFINITY;
+        let fallbackTimestamp = Number.NEGATIVE_INFINITY;
+
+        Object.values(jobData).forEach((itemData) => {
+            if (!itemData || typeof itemData !== 'object') return;
+
+            // Fallback to latest observed object order when timestamp is missing/invalid.
+            fallbackTimestamp += 1;
+
+            const parsedTimestamp = Date.parse(String(itemData?.timestamp || ''));
+            if (Number.isFinite(parsedTimestamp) && parsedTimestamp > latestTimestamp) {
+                latestTimestamp = parsedTimestamp;
+            }
+        });
+
+        return Number.isFinite(latestTimestamp) ? latestTimestamp : fallbackTimestamp;
+    };
+
+    const jobNumbers = visibleSourceJobs.sort((a, b) => {
+        const aShip = getJobEffectiveShipDate(a, jobShipDatesAll, jobBlocksAll);
+        const bShip = getJobEffectiveShipDate(b, jobShipDatesAll, jobBlocksAll);
+        if (aShip !== bShip) {
+            if (!aShip) return 1;
+            if (!bShip) return -1;
+            return aShip < bShip ? -1 : 1;
+        }
+        const aGreen = jobHasGreenTekija(a);
+        const bGreen = jobHasGreenTekija(b);
+        if (aGreen !== bGreen) return aGreen ? -1 : 1;
+        if (aGreen && bGreen) {
+            const markedDiff = getGreenMarkedAt(b) - getGreenMarkedAt(a);
+            if (markedDiff !== 0) return markedDiff;
+        }
+        const aLatest = getJobLatestTimestamp(a);
+        const bLatest = getJobLatestTimestamp(b);
+        if (aLatest !== bLatest) return aLatest - bLatest;
+        return a.localeCompare(b, 'fi', { numeric: true, sensitivity: 'base' });
+    });
+    
+    const liveSortedByJob = new Map();
+    jobNumbers.forEach(jobNumber => {
+        html += buildMitatJobSectionHtml(jobNumber, {
+            mittatData: mittatData,
+            checkedMitat: checkedMitat,
+            checkedKulmalistat: checkedKulmalistat,
+            checkedPaneelit: checkedPaneelit,
+            doneMitat: doneMitat,
+            packedMitat: packedMitat,
+            hiddenMitatItems: hiddenMitatItems,
+            jobBlocksAll: jobBlocksAll,
+            jobShipDatesAll: jobShipDatesAll,
+            itemBlocksAll: itemBlocksAll,
+            hitsausOsastoView: hitsausOsastoView,
+            checkedHitsattuAll: checkedHitsattuAll,
+            katselu: katselu,
+            liveSortedByJob: liveSortedByJob
+        });
     });
     
     if (html === '' && mitatSearchQuery) {

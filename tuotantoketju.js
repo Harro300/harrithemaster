@@ -6,6 +6,12 @@
     const SVG = 'http://www.w3.org/2000/svg';
 
     let hostEl = null;
+    let dialogEl = null;
+    let openJobNumber = null;
+    let openOsasto = 'listotus';
+    let fullscreen = false;
+    let heldOsasto = null;
+    let holdingOsasto = false;
 
     function readMap(key) {
         try {
@@ -179,14 +185,262 @@
         };
     }
 
-    function jobNode(item, className) {
-        const node = element('div', className);
-        const label = item.jobNumber + ', ' + item.count + (item.count === 1 ? ' tuote' : ' tuotetta');
+    function jobNode(item, className, osasto) {
+        const node = document.createElement('button');
+        node.type = 'button';
+        node.className = className;
+        const label = item.jobNumber + ', ' + item.count + (item.count === 1 ? ' tuote' : ' tuotetta') + '. Näytä tuotteet';
         node.title = item.names.join(', ');
         node.setAttribute('aria-label', label);
+        node.setAttribute('aria-haspopup', 'dialog');
         node.appendChild(element('span', 'tk-job', item.jobNumber));
         node.appendChild(element('span', 'tk-count', String(item.count)));
+        node.addEventListener('click', () => openJob(item.jobNumber, osasto));
         return node;
+    }
+
+    function noteButton(kind, jobNumber, itemName, active) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn-note ' + (active ? 'btn-note-active' : 'btn-note-empty');
+        button.title = 'Muistiinpano';
+        button.textContent = '📝';
+        button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            if (typeof openMittatNote === 'function') openMittatNote(kind, jobNumber, itemName || '', button);
+        });
+        return button;
+    }
+
+    function progressRing(done, total) {
+        const circumference = 2 * Math.PI * 15.5;
+        const percent = total > 0 ? done / total : 0;
+        const wrap = element('div', 'mitat-job-progress');
+        wrap.title = done + '/' + total + ' tehty';
+        const svg = svgEl('svg');
+        svg.setAttribute('viewBox', '0 0 36 36');
+        svg.setAttribute('class', 'mitat-job-progress-ring');
+        svg.setAttribute('aria-hidden', 'true');
+        [['mitat-job-progress-track', ''], ['mitat-job-progress-fill', (circumference * (1 - percent)).toFixed(2)]].forEach((spec) => {
+            const circle = svgEl('circle');
+            circle.setAttribute('class', spec[0]);
+            circle.setAttribute('cx', '18');
+            circle.setAttribute('cy', '18');
+            circle.setAttribute('r', '15.5');
+            if (spec[1]) {
+                circle.setAttribute('stroke-dasharray', circumference.toFixed(2));
+                circle.setAttribute('stroke-dashoffset', spec[1]);
+            }
+            svg.appendChild(circle);
+        });
+        wrap.append(svg, element('span', 'mitat-job-progress-text', done + '/' + total));
+        return wrap;
+    }
+
+    function appendBars(parent, jobNumber, itemName) {
+        if (typeof renderKoeStageBars !== 'function' || typeof itemDepartmentStage !== 'function') return;
+        const holder = document.createElement('div');
+        holder.innerHTML = renderKoeStageBars(itemDepartmentStage(jobNumber, itemName));
+        while (holder.firstChild) parent.appendChild(holder.firstChild);
+    }
+
+    function itemRow(jobNumber, itemName, item, notes, done, packed) {
+        const key = jobNumber + '-' + itemName;
+        const section = element('div', 'mitat-item-section');
+        const header = element('div', 'mitat-item-header');
+        const main = element('div', 'mitat-item-header-main');
+        const line = element('div', 'd-flex align-items-center gap-2 mitat-checkpoints is-koe');
+        const lead = element('div', 'koe-item-lead');
+        const sizer = element('span', 'koe-name-sizer');
+        sizer.setAttribute('aria-hidden', 'true');
+        sizer.append(element('span', 'koe-name-sizer-prefix', '- '), element('span', 'koe-name-sizer-chars'));
+        const leadRow = element('div', 'koe-item-lead-row');
+        const title = element('h5', 'mitat-item-title', '- ' + itemName);
+        title.title = itemName;
+        const noteKey = 'item-' + jobNumber + '-' + itemName;
+        leadRow.append(title, noteButton('item', jobNumber, itemName, !!(notes[noteKey] && String(notes[noteKey]).trim())));
+        lead.append(sizer, leadRow);
+        const stage = element('div', 'koe-item-stage');
+        appendBars(stage, jobNumber, itemName);
+        if (done[key] && packed[key]) stage.appendChild(element('span', 'mitat-packed-label', '(Pakattu!)'));
+        line.append(lead, stage);
+        main.appendChild(line);
+        header.appendChild(main);
+        const meta = [];
+        const color = String(item && item.lasilistaColor || '').trim();
+        const units = typeof formatItemUnitPhrase === 'function' ? formatItemUnitPhrase(item) : '';
+        if (color) meta.push(color);
+        if (units) meta.push(units);
+        if (meta.length) header.appendChild(element('div', 'mitat-item-header-secondary', meta.join(' / ')));
+        section.appendChild(header);
+        return section;
+    }
+
+    function blockHeader(jobNumber, group, names, itemBlocks, done, blockList) {
+        const header = element('div', 'mitat-block-header');
+        const heading = element('div', 'mitat-block-heading');
+        heading.appendChild(element('span', 'mitat-block-name', group.name));
+        const counts = typeof countBlockDoneItems === 'function'
+            ? countBlockDoneItems(jobNumber, group, names, itemBlocks, done, blockList)
+            : { done: 0, total: group.items.length };
+        heading.appendChild(element('span', 'mitat-block-done-count', counts.done + ' / ' + counts.total + ' tehty'));
+        const ship = group.shipDate && typeof formatShipDateLabel === 'function' ? formatShipDateLabel(group.shipDate) : '';
+        if (ship) heading.appendChild(element('span', 'mitat-block-ship-date', ship));
+        header.appendChild(heading);
+        return header;
+    }
+
+    function jobCard(jobNumber) {
+        const items = readMap('mittatData')[jobNumber];
+        const names = items && typeof items === 'object' ? Object.keys(items) : [];
+        const hidden = readMap('hiddenMitatItems');
+        const done = readMap('doneMitat');
+        const packed = readMap('packedMitat');
+        const checked = readMap('checkedMitat');
+        const notes = readMap('mittatNotes');
+        const itemBlocks = readMap('itemBlocks');
+        const blockList = readMap('jobBlocks')[jobNumber];
+        const blocks = Array.isArray(blockList) ? blockList : [];
+        const visible = names
+            .filter((name) => !hidden[jobNumber + '-' + name])
+            .sort((a, b) => a.localeCompare(b, 'fi', { numeric: true, sensitivity: 'base' }));
+        const ordered = typeof sortMitatItemsByProductionState === 'function'
+            ? sortMitatItemsByProductionState(jobNumber, visible, packed, done, checked)
+            : visible;
+        const groups = typeof getMitatItemBlockGroups === 'function'
+            ? getMitatItemBlockGroups(jobNumber, ordered, blocks, itemBlocks)
+            : [{ id: null, name: null, shipDate: '', items: ordered }];
+        const doneCount = names.filter((name) => done[jobNumber + '-' + name]).length;
+
+        const card = element('div', 'mitat-job-section');
+        const header = element('div', 'mitat-job-header');
+        const row = element('div', 'd-flex align-items-center gap-2 flex-wrap');
+        const heading = element('div', 'mitat-job-heading');
+        const title = element('h4', 'mitat-job-title');
+        title.id = 'tkDialogTitle';
+        title.append(element('span', '', 'Työ '), element('span', '', jobNumber));
+        heading.appendChild(title);
+        const ship = typeof formatShipDateLabel === 'function' ? formatShipDateLabel(readMap('jobShipDates')[jobNumber]) : '';
+        if (ship) heading.appendChild(element('div', 'mitat-job-ship-date', ship));
+        const jobNote = notes['job-' + jobNumber];
+        row.append(
+            heading,
+            noteButton('job', jobNumber, '', !!(jobNote && String(jobNote).trim())),
+            progressRing(doneCount, names.length)
+        );
+        header.appendChild(row);
+        const list = element('div', 'mitat-job-items');
+        if (!ordered.length) {
+            list.appendChild(element('p', 'tk-dialog-empty', 'Työllä ei ole tuotteita.'));
+        } else {
+            groups.forEach((group) => {
+                const showHeader = !!group.name;
+                const host = showHeader ? element('div', 'mitat-block-group') : list;
+                if (showHeader) host.appendChild(blockHeader(jobNumber, group, names, itemBlocks, done, blocks));
+                (group.items || []).forEach((name) => host.appendChild(itemRow(jobNumber, name, items[name], notes, done, packed)));
+                if (showHeader) list.appendChild(host);
+            });
+        }
+        card.append(header, list);
+        return card;
+    }
+
+    function holdOsasto(osasto) {
+        if (!holdingOsasto) {
+            heldOsasto = localStorage.getItem('kokoonpanijaOsasto');
+            holdingOsasto = true;
+        }
+        localStorage.setItem('kokoonpanijaOsasto', osasto === 'hitsaus' ? 'hitsaus' : 'listotus');
+    }
+
+    function releaseOsasto() {
+        if (!holdingOsasto) return;
+        if (heldOsasto == null) localStorage.removeItem('kokoonpanijaOsasto');
+        else localStorage.setItem('kokoonpanijaOsasto', heldOsasto);
+        holdingOsasto = false;
+        heldOsasto = null;
+    }
+
+    function releaseHold() {
+        fullscreen = false;
+        if (dialogEl) dialogEl.classList.remove('is-fullscreen');
+        releaseOsasto();
+    }
+
+    function closeDialog() {
+        if (dialogEl && dialogEl.open) dialogEl.close();
+        else releaseHold();
+    }
+
+    function setFullscreen(on) {
+        fullscreen = !!on;
+        if (fullscreen) holdOsasto(openOsasto);
+        else releaseOsasto();
+        paintDialog();
+    }
+
+    function paintDialog() {
+        if (!dialogEl || !openJobNumber) return;
+        const body = dialogEl.querySelector('.tk-dialog-body');
+        const top = body.scrollTop;
+        dialogEl.classList.toggle('is-fullscreen', fullscreen);
+        if (fullscreen && typeof buildTuotantoketjuJobCardHtml === 'function') {
+            const html = buildTuotantoketjuJobCardHtml(openJobNumber, openOsasto);
+            body.innerHTML = html || '<p class="tk-dialog-empty">Työllä ei ole tuotteita.</p>';
+            const title = body.querySelector('.mitat-job-title');
+            if (title) title.id = 'tkDialogTitle';
+        } else {
+            body.replaceChildren(jobCard(openJobNumber));
+        }
+        body.scrollTop = top;
+        const expand = dialogEl.querySelector('.tk-dialog-expand');
+        if (expand) {
+            expand.textContent = fullscreen ? 'Pienennä' : 'Koko näyttö';
+            expand.setAttribute('aria-pressed', fullscreen ? 'true' : 'false');
+        }
+    }
+
+    function ensureDialog() {
+        if (dialogEl) return dialogEl;
+        dialogEl = document.createElement('dialog');
+        dialogEl.className = 'tk-dialog';
+        dialogEl.setAttribute('aria-labelledby', 'tkDialogTitle');
+        const tools = element('div', 'tk-dialog-tools');
+        const expand = document.createElement('button');
+        expand.type = 'button';
+        expand.className = 'tk-dialog-expand';
+        expand.textContent = 'Koko näyttö';
+        expand.setAttribute('aria-pressed', 'false');
+        expand.addEventListener('click', () => setFullscreen(!fullscreen));
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'tk-dialog-close';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Sulje');
+        close.addEventListener('click', () => dialogEl.close());
+        tools.append(expand, close);
+        dialogEl.append(tools, element('div', 'tk-dialog-body'));
+        dialogEl.addEventListener('click', (event) => {
+            if (event.target === dialogEl) dialogEl.close();
+        });
+        dialogEl.addEventListener('close', () => {
+            openJobNumber = null;
+            fullscreen = false;
+            dialogEl.classList.remove('is-fullscreen');
+            releaseOsasto();
+        });
+        document.body.appendChild(dialogEl);
+        return dialogEl;
+    }
+
+    function openJob(jobNumber, osasto) {
+        const dialog = ensureDialog();
+        openJobNumber = String(jobNumber);
+        openOsasto = osasto === 'hitsaus' ? 'hitsaus' : 'listotus';
+        fullscreen = false;
+        releaseOsasto();
+        paintDialog();
+        if (!dialog.open) dialog.showModal();
     }
 
     function connector() {
@@ -195,7 +449,7 @@
         return node;
     }
 
-    function queueColumn(title, items, kicker) {
+    function queueColumn(title, items, kicker, osasto) {
         const total = items.reduce((sum, item) => sum + item.count, 0);
         const section = element('section', 'tk-queue');
         section.setAttribute('aria-label', kicker ? title + ', ' + kicker.toLowerCase() : title);
@@ -206,7 +460,7 @@
         row.appendChild(element('span', 'tk-total', String(total)));
         head.appendChild(row);
         const list = element('div', 'tk-queue-list');
-        items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip')));
+        items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip', osasto)));
         if (!items.length) list.appendChild(element('p', 'tk-queue-empty', 'Tyhjä'));
         section.append(head, list);
         return section;
@@ -237,7 +491,7 @@
         return wrap;
     }
 
-    function laneColumn(title, people, lanes, emptyText) {
+    function laneColumn(title, people, lanes, emptyText, osasto) {
         const section = element('section', 'tk-lanes');
         section.setAttribute('aria-label', title + ', liukuhihna');
         const head = element('div', 'tk-head');
@@ -256,7 +510,7 @@
                 rail.setAttribute('aria-hidden', 'true');
                 if (job) {
                     rail.removeAttribute('aria-hidden');
-                    rail.appendChild(jobNode(job, 'tk-pill'));
+                    rail.appendChild(jobNode(job, 'tk-pill', osasto));
                 }
                 row.append(name, rail);
                 list.appendChild(row);
@@ -297,21 +551,17 @@
     function renderChain(model) {
         const chain = element('div', 'tk-chain');
         chain.append(
-            queueColumn('Saha', model.queues.saha, 'Jono'),
+            queueColumn('Saha', model.queues.saha, 'Jono', 'hitsaus'),
             forkGraphic('Saha', 'Saha', 'Työstö'),
-            queueColumn('Hitsaus', model.queues.hitsaus, 'Jono'),
-            connector(),
-            laneColumn('Hitsaus', model.hitsausPeople, model.hitsausLanes, 'Ei hitsaajia'),
-            connector(),
-            queueColumn('Maalaus', model.queues.maalaus, 'Jono'),
+            queueColumn('Hitsaus', model.queues.hitsaus, 'Jono', 'hitsaus'),
+            laneColumn('Hitsaus', model.hitsausPeople, model.hitsausLanes, 'Ei hitsaajia', 'hitsaus'),
+            queueColumn('Maalaus', model.queues.maalaus, 'Jono', 'hitsaus'),
             forkGraphic('Ripustus', 'Ripustus', 'Maalari'),
-            queueColumn('Listotus', model.queues.listotus, 'Jono'),
+            queueColumn('Listotus', model.queues.listotus, 'Jono', 'listotus'),
+            laneColumn('Listotus', model.listotusPeople, model.listotusLanes, 'Ei listottajia', 'listotus'),
+            queueColumn('Tehty', model.queues.tehty, 'Valmis', 'listotus'),
             connector(),
-            laneColumn('Listotus', model.listotusPeople, model.listotusLanes, 'Ei listottajia'),
-            connector(),
-            queueColumn('Tehty', model.queues.tehty, 'Valmis'),
-            connector(),
-            queueColumn('Pakattu', model.queues.pakattu, 'Valmis')
+            queueColumn('Pakattu', model.queues.pakattu, 'Valmis', 'listotus')
         );
         return chain;
     }
@@ -339,9 +589,11 @@
             hostEl.replaceChildren(page);
             scroll.scrollLeft = left;
             scroll.scrollTop = top;
+            paintDialog();
             return;
         }
         hostEl.replaceChildren(page);
+        paintDialog();
     }
 
     function mount(host) {
@@ -357,11 +609,20 @@
             host.hidden = true;
         }
         if (hostEl === host) hostEl = null;
+        if (dialogEl && dialogEl.open) dialogEl.close();
     }
 
     function refresh() {
         if (hostEl) render();
+        paintDialog();
     }
 
-    window.Tuotantoketju = { mount: mount, unmount: unmount, refresh: refresh };
+    window.Tuotantoketju = {
+        mount: mount,
+        unmount: unmount,
+        refresh: refresh,
+        close: closeDialog,
+        releaseHold: releaseHold,
+        isHoldingOsasto: function () { return holdingOsasto; }
+    };
 })();

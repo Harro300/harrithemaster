@@ -5856,9 +5856,15 @@ button.kk-move-day {
 .tk-lanes {
     flex: 1 1 340px;
     min-width: 320px;
-    border-color: var(--tk-border);
-    background: rgba(255, 255, 255, 0.72);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     box-shadow: none;
+}
+
+.tk-lanes .tk-head {
+    padding-left: 18px;
+    border-bottom: 0;
 }
 
 .tk-head {
@@ -5945,6 +5951,221 @@ button.kk-move-day {
     padding: 8px 8px 8px 14px;
 }
 
+.tk-chip,
+.tk-pill {
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tk-chip:hover {
+    box-shadow: 0 6px 14px -10px rgba(23, 24, 27, 0.55);
+    transform: translateY(-1px);
+}
+
+.tk-chip:focus-visible,
+.tk-pill:focus-visible {
+    outline: 2px solid var(--tk-ink);
+    outline-offset: 2px;
+}
+
+.tk-dialog {
+    width: min(960px, calc(100vw - 32px));
+    max-height: calc(100vh - 64px);
+    padding: 0;
+    border: 1.5px solid #23252a;
+    border-radius: 10px;
+    background: #fff;
+    color: #17181b;
+    box-shadow: 0 24px 60px -24px rgba(23, 24, 27, 0.5);
+}
+
+.tk-dialog::backdrop {
+    background: rgba(23, 24, 27, 0.35);
+}
+
+.tk-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.tk-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid #e2dcd2;
+}
+
+.tk-dialog .tk-kicker {
+    margin: 0 0 4px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #6b6760;
+}
+
+.tk-dialog-title {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 750;
+    letter-spacing: -0.015em;
+    font-variant-numeric: tabular-nums;
+}
+
+.tk-dialog-count {
+    margin: 2px 0 0;
+    color: #6b6760;
+    font-size: 13px;
+}
+
+.tk-dialog.is-fullscreen {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    max-width: 100vw;
+    height: 100vh;
+    max-height: 100vh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+}
+
+.tk-dialog-tools {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.tk-dialog-expand {
+    height: 34px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 9px;
+    background: #f1ede6;
+    color: #17181b;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.tk-dialog-expand:hover,
+.tk-dialog-close:hover {
+    background: #e6e0d6;
+}
+
+.tk-dialog-expand:focus-visible,
+.tk-dialog-close:focus-visible {
+    outline: 2px solid #17181b;
+    outline-offset: 1px;
+}
+
+.tk-dialog-close {
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 9px;
+    background: #f1ede6;
+    color: #17181b;
+    font-size: 20px;
+    line-height: 1;
+}
+
+.tk-dialog.is-fullscreen .tk-dialog-body {
+    flex: 1;
+    min-height: 0;
+}
+
+.tk-dialog-body {
+    overflow: auto;
+    padding: 8px 12px 16px;
+}
+
+.tk-dialog .mitat-job-section {
+    margin-bottom: 0;
+}
+
+.tk-dialog .mitat-job-header {
+    padding-right: 168px;
+}
+
+.tk-dialog:not(.is-fullscreen) .mitat-job-header,
+.tk-dialog:not(.is-fullscreen) .mitat-item-header {
+    cursor: default;
+}
+
+.tk-dialog:not(.is-fullscreen) .mitat-job-header:hover,
+.tk-dialog:not(.is-fullscreen) .mitat-item-header:hover {
+    background-color: transparent;
+}
+
+.tk-dialog-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+
+.tk-dialog-table th,
+.tk-dialog-table td {
+    padding: 10px 8px;
+    border-bottom: 1px solid #efebe4;
+    color: #17181b;
+    background: #fff;
+}
+
+.tk-dialog-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    color: #6b6760;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-align: left;
+}
+
+.tk-dialog-name {
+    font-weight: 650;
+    text-align: left;
+}
+
+.tk-dialog-table .tk-dialog-check {
+    width: 84px;
+    text-align: center;
+}
+
+.tk-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 1.5px solid #c9c3b8;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.tk-mark.is-on {
+    border-color: #2f7d4f;
+    background: #2f7d4f;
+    color: #fff;
+}
+
+.tk-dialog-empty {
+    margin: 16px 0;
+    color: #6b6760;
+}
+
 .tk-job {
     min-width: 0;
     overflow: hidden;
@@ -6026,39 +6247,39 @@ button.kk-move-day {
     flex-direction: column;
     justify-content: space-evenly;
     gap: 10px;
-    padding: 14px 0 14px 16px;
+    padding: 14px 0;
 }
 
 .tk-lane {
-    display: grid;
-    grid-template-columns: 124px minmax(0, 1fr);
-    align-items: center;
-    min-height: 48px;
+    position: relative;
+    min-height: 52px;
 }
 
 .tk-name {
-    position: relative;
-    z-index: 1;
-    box-sizing: border-box;
-    padding: 9px 10px;
-    border: 1.5px solid var(--tk-line);
-    border-radius: 4px;
-    background: var(--tk-surface);
-    color: var(--tk-ink);
-    font-size: 15px;
-    font-weight: 700;
-    text-align: center;
+    position: absolute;
+    z-index: 2;
+    left: 10px;
+    right: 10px;
+    top: calc(50% - 21px);
+    color: var(--tk-muted);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    letter-spacing: 0.01em;
+    text-align: left;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    pointer-events: none;
 }
 
 .tk-rail {
     position: relative;
     display: flex;
     align-items: center;
+    justify-content: center;
     min-width: 0;
-    height: 48px;
+    height: 52px;
 }
 
 .tk-rail::before {
@@ -6073,9 +6294,8 @@ button.kk-move-day {
 }
 
 .tk-lane.is-active .tk-name {
-    background: var(--tk-ink);
-    border-color: var(--tk-ink);
-    color: #fff;
+    color: var(--tk-ink);
+    font-weight: 700;
 }
 
 .tk-lane.is-active .tk-rail::before {
@@ -6085,12 +6305,11 @@ button.kk-move-day {
 .tk-pill {
     position: relative;
     z-index: 1;
-    margin-left: 22px;
     padding: 8px 8px 8px 16px;
     border-width: 2px;
     background: var(--tk-accent-soft);
     border-color: var(--tk-accent);
-    box-shadow: 0 0 0 4px var(--tk-surface);
+    box-shadow: 0 0 0 4px var(--tk-floor);
 }
 
 .tk-pill .tk-count {
@@ -6099,7 +6318,7 @@ button.kk-move-day {
 }
 
 .tk-lane-empty {
-    margin: auto 0;
+    margin: auto 18px;
     color: var(--tk-muted);
     font-size: 14px;
 }
