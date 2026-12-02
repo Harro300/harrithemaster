@@ -70,6 +70,8 @@ let koeJobsUnsubscribe = null;
 let koeAsetuksetUnsubscribe = null;
 let koeKapasiteettiUnsubscribe = null;
 let koeAjoitusUnsubscribe = null;
+let koePaketitIndexUnsubscribe = null;
+let koePaketitIndexJobs = [];
 let koeAsetuksetLoaded = false;
 let koeKapasiteettiLoaded = false;
 let koeAjoitusLoaded = false;
@@ -91,6 +93,7 @@ let isKuormaKapasiteettiView = false;
 let isYleistaulukkoView = false;
 let isTuotantoketjuView = false;
 let ketjuQueueFilter = null;
+let ketjuPaketitReturn = false;
 let selectedLapivientiWeek = null;
 let lapivientiShowIdentifiers = false;
 let selectedMaaliVarastoWeek = null;
@@ -2215,7 +2218,95 @@ async function copyMissingPackedJobsToFirestore() {
     }
 }
 
+function isKoePakettiJob(jobNumber) {
+    if (!isKuormaShownInProduction()) return false;
+    const key = String(jobNumber);
+    return isKuormaKoeJob(key) || koePaketitIndexJobs.some((job) => String(job.jobNumber) === key);
+}
+
+function koePakettiPayloadMatches(jobNumber, payload) {
+    const row = koePaketitIndexJobs.find((job) => String(job.jobNumber) === String(jobNumber));
+    if (!row) return true;
+    const built = buildPaketitIndexRowFromPayload(payload);
+    if (!built) return false;
+    return String(built.lastPackedAt || '') === String(row.lastPackedAt || '')
+        && Number(built.itemCount) === Number(row.itemCount)
+        && Number(built.packageCount) === Number(row.packageCount)
+        && JSON.stringify(built.itemNames || []) === JSON.stringify(row.itemNames || []);
+}
+
+async function writeKoePaketitIndexJob(jobNumber, row) {
+    const key = String(jobNumber || '');
+    if (!key) return;
+    koePaketitIndexJobs = koePaketitIndexJobs.filter((job) => String(job.jobNumber) !== key);
+    if (row) koePaketitIndexJobs.push(row);
+    if (!window.firebase || !window.firebase.db || !currentUser) return;
+    try {
+        const { db, doc, runTransaction, serverTimestamp } = window.firebase;
+        const ref = doc(db, 'koeTyot', 'paketitIndex');
+        const next = await runTransaction(db, async (transaction) => {
+            const snap = await transaction.get(ref);
+            const jobs = snap.exists() && Array.isArray((snap.data() || {}).jobs)
+                ? snap.data().jobs.slice()
+                : [];
+            const kept = jobs.filter((job) => String(job.jobNumber) !== key);
+            if (row) kept.push(row);
+            transaction.set(ref, {
+                jobs: kept,
+                updatedBy: currentUser.email,
+                updatedAt: serverTimestamp()
+            });
+            return kept;
+        });
+        koePaketitIndexJobs = next;
+    } catch (error) {
+        console.error('❌ Koetöiden paketti-indeksin päivitys epäonnistui:', key, error);
+    }
+}
+
+function syncKoePaketitIndexFromLocal(jobNumber) {
+    if (!isKuormaKoeJob(jobNumber) && !isKoePakettiJob(jobNumber)) return;
+    const row = buildPaketitIndexRow(jobNumber);
+    if (row) row.rev = Date.now();
+    return writeKoePaketitIndexJob(jobNumber, row);
+}
+
+function persistKoePakettiPayload(jobNumber, payload) {
+    enqueueKoeJobSync(jobNumber, { forceDelete: false, payload: payload });
+    const row = buildPaketitIndexRowFromPayload(payload);
+    if (row) row.rev = Date.now();
+    return writeKoePaketitIndexJob(jobNumber, row);
+}
+
+async function fetchKoePakettiPayload(jobNumber) {
+    const cached = paketitJobCache.get(String(jobNumber));
+    if (cached && koePakettiPayloadMatches(jobNumber, cached)) return cached;
+    if (cached) paketitJobCache.delete(String(jobNumber));
+    if (window.firebase && window.firebase.db && currentUser) {
+        try {
+            const { db, doc, getDoc } = window.firebase;
+            const mappedId = koeJobDocIds.get(String(jobNumber));
+            let snap = mappedId ? await getDoc(doc(db, 'koeTyot', mappedId)) : null;
+            if (!snap || !snap.exists()) {
+                snap = await getDoc(doc(db, 'koeTyot', getTuotantoJobDocId(jobNumber)));
+            }
+            if (snap && snap.exists()) {
+                koeJobDocIds.set(String(jobNumber), snap.id);
+                const payload = snap.data();
+                putPaketitJobCache(jobNumber, payload);
+                return payload;
+            }
+        } catch (error) {
+            console.error('❌ Koetyön pakettidokumentin haku epäonnistui:', jobNumber, error);
+        }
+    }
+    const fallback = buildKoeJobPayload(jobNumber);
+    if (fallback) putPaketitJobCache(jobNumber, fallback);
+    return fallback;
+}
+
 async function fetchPaketitJobPayload(jobNumber) {
+    if (isKoePakettiJob(jobNumber)) return fetchKoePakettiPayload(jobNumber);
     const cached = paketitJobCache.get(String(jobNumber));
     if (cached && paketitPayloadMatchesIndex(jobNumber, cached)) return cached;
     if (cached) paketitJobCache.delete(String(jobNumber));
@@ -2865,6 +2956,28 @@ function setupRealtimeListeners() {
     } catch (error) {
         console.error('❌ Virhe koetyön ajoituksen kuuntelijan luonnissa:', error);
     }
+
+    try {
+        koePaketitIndexUnsubscribe = onSnapshot(
+            doc(db, 'koeTyot', 'paketitIndex'),
+            (docSnapshot) => {
+                const nextJobs = docSnapshot.exists() && Array.isArray((docSnapshot.data() || {}).jobs)
+                    ? docSnapshot.data().jobs.slice()
+                    : [];
+                invalidatePaketitJobCacheForIndexChanges(koePaketitIndexJobs, nextJobs);
+                koePaketitIndexJobs = nextJobs;
+                const paketitView = document.getElementById('paketitView');
+                if (paketitView && !paketitView.classList.contains('d-none') && isKuormaShownInProduction()) {
+                    loadPaketitView();
+                }
+            },
+            (error) => {
+                console.error('❌ Koetöiden paketti-indeksin kuunteluvirhe:', error);
+            }
+        );
+    } catch (error) {
+        console.error('❌ Virhe koetöiden paketti-indeksin kuuntelijan luonnissa:', error);
+    }
     
     console.log('✅ Reaaliaikaiset kuuntelijat aktivoitu!');
 }
@@ -2936,6 +3049,10 @@ function stopRealtimeListeners() {
     if (koeAjoitusUnsubscribe) {
         koeAjoitusUnsubscribe();
         koeAjoitusUnsubscribe = null;
+    }
+    if (koePaketitIndexUnsubscribe) {
+        koePaketitIndexUnsubscribe();
+        koePaketitIndexUnsubscribe = null;
     }
     
     console.log('✅ Kuuntelijat lopetettu');
@@ -3381,7 +3498,8 @@ if (document.readyState === 'loading') {
 
 // Logout
 // Switch between Laskin, Mitat and Paketit views
-function switchView(view) {
+function switchView(view, options) {
+    if (!options || !options.keepKetjuPaketit) ketjuPaketitReturn = false;
     const calculatorScreen = document.getElementById('calculatorScreen');
     const mittatView = document.getElementById('mittatView');
     const paketitView = document.getElementById('paketitView');
@@ -7716,6 +7834,8 @@ function confirmTransferToMitat() {
     localStorage.setItem('mittatData', JSON.stringify(mittatData));
     if (koeTransfer) {
         markKuormaKoeJob(jobNumber);
+        dualWriteMitatState(jobNumber);
+        refreshKoeSurfaces();
     } else {
         dualWriteMitatState(jobNumber);
         syncMitatInputsToFirestore(jobNumber);
@@ -7774,6 +7894,8 @@ function showMitatForDisplayOptions() {
 
 function syncKoeNakymaMenu() {
     const show = isKuormaShownInProduction();
+    const paketitView = document.getElementById('paketitView');
+    if (paketitView && !paketitView.classList.contains('d-none')) loadPaketitView();
     document.querySelectorAll('input[data-tuotanto-nakyma]').forEach((input) => {
         if (input.value !== 'kuorma' && input.value !== 'yleistaulukko' && input.value !== 'tuotantoketju') return;
         const label = input.closest('label');
@@ -7821,10 +7943,11 @@ function openKetjuQueueList(jobNumbers, osasto, title) {
     const ids = new Set((jobNumbers || []).map((jobNumber) => String(jobNumber)));
     ketjuQueueFilter = { ids: ids, title: String(title || 'Jono') };
     if (window.Tuotantoketju && typeof Tuotantoketju.close === 'function') Tuotantoketju.close();
-    const next = osasto === 'hitsaus' ? 'hitsaus' : 'listotus';
+    const next = osasto === 'saha' || osasto === 'hitsaus' || osasto === 'maalaamo' ? osasto : 'listotus';
     localStorage.setItem('kokoonpanijaOsasto', next);
     selectedKokoonpanijaId = null;
-    if (next === 'hitsaus') clearPackingListMode();
+    if (next !== 'listotus') clearPackingListMode();
+    if (next === 'saha' || next === 'maalaamo') clearSahauslistaMode();
     renderKokoonpanijaOsastoSwitch();
     setTuotantoNakyma('lista', { keepKetjuQueue: true });
 }
@@ -7839,7 +7962,20 @@ function clearKetjuQueueFilter() {
 }
 
 function returnToTuotantoketju() {
+    ketjuPaketitReturn = false;
     setTuotantoNakyma('tuotantoketju');
+}
+
+function syncKetjuPaketitBar() {
+    const bar = document.getElementById('ketjuPaketitBackBar');
+    if (!bar) return;
+    bar.hidden = !ketjuPaketitReturn;
+}
+
+function openKetjuPaketit() {
+    if (window.Tuotantoketju && typeof Tuotantoketju.close === 'function') Tuotantoketju.close();
+    ketjuPaketitReturn = true;
+    switchView('paketit', { keepKetjuPaketit: true });
 }
 
 function collectVisibleProductionItems(filterJobNumber) {
@@ -11799,7 +11935,9 @@ function jobHasSelectedTekija(jobNumber) {
 
 function selectedKokoonpanijaOsasto() {
     if (!isKuormaShownInProduction()) return 'listotus';
-    return localStorage.getItem('kokoonpanijaOsasto') === 'hitsaus' ? 'hitsaus' : 'listotus';
+    const value = localStorage.getItem('kokoonpanijaOsasto');
+    if (value === 'saha' || value === 'hitsaus' || value === 'maalaamo') return value;
+    return 'listotus';
 }
 
 function isHitsausOsastoView() {
@@ -11812,17 +11950,33 @@ function clearPackingListMode() {
     selectedPackingItems = {};
 }
 
+function clearSahauslistaMode() {
+    isLasilistaPdfMode = false;
+    selectedLasilistaPdfJobNumber = null;
+    selectedLasilistaPdfItems = {};
+    isKulmalistaPdfMode = false;
+    selectedKulmalistaPdfJobNumber = null;
+    selectedKulmalistaPdfItems = {};
+    isPaneeliPdfMode = false;
+    selectedPaneeliPdfJobNumber = null;
+    selectedPaneeliPdfItems = {};
+}
+
 function setKokoonpanijaOsasto(value) {
-    const next = value === 'hitsaus' ? 'hitsaus' : 'listotus';
+    const next = value === 'saha' || value === 'hitsaus' || value === 'maalaamo' ? value : 'listotus';
     localStorage.setItem('kokoonpanijaOsasto', next);
     selectedKokoonpanijaId = null;
-    if (next === 'hitsaus') clearPackingListMode();
+    if (next !== 'listotus') clearPackingListMode();
+    if (next === 'saha' || next === 'maalaamo') clearSahauslistaMode();
     renderKokoonpanijatModalList();
     loadMittatView();
 }
 
 function currentRosterPeople() {
-    return selectedKokoonpanijaOsasto() === 'hitsaus' ? getHitsausWorkers() : getKokoonpanijat();
+    const osasto = selectedKokoonpanijaOsasto();
+    if (osasto === 'hitsaus') return getHitsausWorkers();
+    if (osasto === 'listotus') return getKokoonpanijat();
+    return [];
 }
 
 function renderKokoonpanijaOsastoSwitch() {
@@ -11935,9 +12089,18 @@ function renderKokoonpanijatModalList() {
     const list = document.getElementById('kokoonpanijatList');
     if (!list) return;
     renderKokoonpanijaOsastoSwitch();
-    const hitsaus = selectedKokoonpanijaOsasto() === 'hitsaus';
+    const osasto = selectedKokoonpanijaOsasto();
+    const roster = osasto === 'hitsaus' || osasto === 'listotus';
+    const nameInput = document.getElementById('kokoonpanijaNameInput');
+    const addGroup = nameInput ? nameInput.closest('.input-group') : null;
+    const help = addGroup ? addGroup.nextElementSibling : null;
+    if (addGroup) addGroup.hidden = !roster;
+    if (help && help.classList.contains('form-text')) help.hidden = !roster;
+    list.hidden = !roster;
+    const hitsaus = osasto === 'hitsaus';
     const users = currentRosterPeople();
     list.innerHTML = '';
+    if (!roster) return;
     if (users.length === 0) {
         const empty = document.createElement('p');
         empty.className = 'text-muted small mb-0';
@@ -12145,7 +12308,10 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
     const jobBlocksAll = ctx.jobBlocksAll;
     const jobShipDatesAll = ctx.jobShipDatesAll;
     const itemBlocksAll = ctx.itemBlocksAll;
-    const hitsausOsastoView = !!ctx.hitsausOsastoView;
+    const osasto = ctx.osasto === 'saha' || ctx.osasto === 'hitsaus' || ctx.osasto === 'maalaamo' || ctx.osasto === 'listotus'
+        ? ctx.osasto
+        : (ctx.hitsausOsastoView ? 'hitsaus' : 'listotus');
+    const hitsausOsastoView = osasto === 'hitsaus';
     const checkedHitsattuAll = ctx.checkedHitsattuAll;
     const katselu = !!ctx.katselu;
     const liveSortedByJob = ctx.liveSortedByJob;
@@ -12324,19 +12490,23 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         const isSahauslistaSelectedForJob = isLasilistaSelectedForJob || isKulmalistaSelectedForJob || isPaneeliSelectedForJob;
         const jobSahauslistaBtnClass = isSahauslistaSelectedForJob ? 'btn btn-success' : 'btn btn-info';
         const jobSahauslistaBtnText = isSahauslistaSelectedForJob ? '✅ Sahauslista-tila päällä' : 'Tee Sahauslista';
-        if (!katselu) {
+        const hidePackingActions = osasto !== 'listotus';
+        const hideSahauslistaActions = osasto === 'saha' || osasto === 'maalaamo';
+        if (!katselu && (!hidePackingActions || !hideSahauslistaActions)) {
             html += `<div class="mitat-job-quick-actions d-flex flex-wrap gap-2">`;
-            if (!hitsausOsastoView) {
+            if (!hidePackingActions) {
                 html += `<button class="${jobPackingBtnClass}" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startPackingListForJob('${sanitizeForAttribute(jobNumber)}')">${jobPackingBtnText}</button>`;
             }
-            html += `<div class="dropdown">`;
-            html += `<button class="${jobSahauslistaBtnClass}" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation();">${jobSahauslistaBtnText}</button>`;
-            html += `<ul class="dropdown-menu p-2" onclick="event.stopPropagation();">`;
-            html += `<li><button type="button" class="${jobLasilistaBtnClass} w-100" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startLasilistaPdfForJob('${sanitizeForAttribute(jobNumber)}')">${jobLasilistaBtnText}</button></li>`;
-            html += `<li class="mt-1"><button type="button" class="${jobKulmalistaBtnClass} w-100" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startKulmalistaPdfForJob('${sanitizeForAttribute(jobNumber)}')">${jobKulmalistaBtnText}</button></li>`;
-            html += `<li class="mt-1"><button type="button" class="${jobPaneeliBtnClass} w-100" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startPaneeliPdfForJob('${sanitizeForAttribute(jobNumber)}')">${jobPaneeliBtnText}</button></li>`;
-            html += `</ul>`;
-            html += `</div>`;
+            if (!hideSahauslistaActions) {
+                html += `<div class="dropdown">`;
+                html += `<button class="${jobSahauslistaBtnClass}" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation();">${jobSahauslistaBtnText}</button>`;
+                html += `<ul class="dropdown-menu p-2" onclick="event.stopPropagation();">`;
+                html += `<li><button type="button" class="${jobLasilistaBtnClass} w-100" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startLasilistaPdfForJob('${sanitizeForAttribute(jobNumber)}')">${jobLasilistaBtnText}</button></li>`;
+                html += `<li class="mt-1"><button type="button" class="${jobKulmalistaBtnClass} w-100" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startKulmalistaPdfForJob('${sanitizeForAttribute(jobNumber)}')">${jobKulmalistaBtnText}</button></li>`;
+                html += `<li class="mt-1"><button type="button" class="${jobPaneeliBtnClass} w-100" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startPaneeliPdfForJob('${sanitizeForAttribute(jobNumber)}')">${jobPaneeliBtnText}</button></li>`;
+                html += `</ul>`;
+                html += `</div>`;
+            }
             html += `</div>`;
         }
 
@@ -12377,7 +12547,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                 }
                 html += `</div>`;
             }
-            const listotusTulevat = isKuormaKoeJob(jobNumber) && !hitsausOsastoView;
+            const listotusTulevat = isKuormaKoeJob(jobNumber) && osasto === 'listotus';
             const renderEntries = [];
             if (listotusTulevat) {
                 const hitsatut = [];
@@ -12503,9 +12673,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                     lasilistatOk,
                     kulmalistatOk
                 };
-                html += hitsausOsastoView
-                    ? renderHitsausItemCheckpoints(koeCheckpointCtx)
-                    : renderKoeItemCheckpoints(koeCheckpointCtx);
+                html += renderDepartmentItemCheckpoints(koeCheckpointCtx, osasto);
                 html += `</div>`;
             } else if (katselu) {
                 const visibleCheckpoints = [];
@@ -12692,6 +12860,7 @@ function buildTuotantoketjuJobCardHtml(jobNumber, osasto) {
         jobBlocksAll: read('jobBlocks'),
         jobShipDatesAll: read('jobShipDates'),
         itemBlocksAll: read('itemBlocks'),
+        osasto: osasto === 'hitsaus' ? 'hitsaus' : 'listotus',
         hitsausOsastoView: osasto === 'hitsaus',
         checkedHitsattuAll: read('checkedHitsattu'),
         katselu: false,
@@ -12729,12 +12898,14 @@ function loadMittatView() {
             }
         });
     });
-    const hitsausOsastoView = isHitsausOsastoView();
+    const osasto = selectedKokoonpanijaOsasto();
+    const hitsausOsastoView = osasto === 'hitsaus';
     const checkedHitsattuAll = readJsonMap('checkedHitsattu');
     const chainHoldsOsasto = !!(isTuotantoketjuView && window.Tuotantoketju
         && typeof Tuotantoketju.isHoldingOsasto === 'function'
         && Tuotantoketju.isHoldingOsasto());
-    if (hitsausOsastoView && isPackingListMode && !chainHoldsOsasto) clearPackingListMode();
+    if (osasto !== 'listotus' && isPackingListMode && !chainHoldsOsasto) clearPackingListMode();
+    if ((osasto === 'saha' || osasto === 'maalaamo') && !chainHoldsOsasto) clearSahauslistaMode();
     const togglePackingBtn = document.getElementById('togglePackingListBtn');
     const toggleSahauslistaBtn = document.getElementById('toggleSahauslistaBtn');
     const toggleLasilistaPdfBtn = document.getElementById('toggleLasilistaPdfBtn');
@@ -12746,13 +12917,14 @@ function loadMittatView() {
         tuotantoBackupBtn.style.display = isAdmin ? '' : 'none';
     }
     if (togglePackingBtn) {
-        togglePackingBtn.style.display = hitsausOsastoView ? 'none' : '';
+        togglePackingBtn.style.display = osasto === 'listotus' ? '' : 'none';
         togglePackingBtn.classList.toggle('btn-primary', !isPackingListMode);
         togglePackingBtn.classList.toggle('btn-success', isPackingListMode);
         togglePackingBtn.textContent = isPackingListMode ? '✅ Pakkausluettelo-tila päällä' : '📦 Tee pakkausluettelo';
     }
     const isSahauslistaMode = isLasilistaPdfMode || isKulmalistaPdfMode || isPaneeliPdfMode;
     if (toggleSahauslistaBtn) {
+        toggleSahauslistaBtn.style.display = (osasto === 'saha' || osasto === 'maalaamo') ? 'none' : '';
         toggleSahauslistaBtn.classList.toggle('btn-info', !isSahauslistaMode);
         toggleSahauslistaBtn.classList.toggle('btn-success', isSahauslistaMode);
         toggleSahauslistaBtn.textContent = isSahauslistaMode ? '✅ Sahauslista-tila päällä' : 'Tee Sahauslista';
@@ -12788,12 +12960,14 @@ function loadMittatView() {
         && KuormaKapasiteetti.isShownInProduction());
     const visibleSourceJobs = Object.keys(mittatData).filter((jobNumber) => {
         if (ketjuQueueFilter && !ketjuQueueFilter.ids.has(String(jobNumber))) return false;
-        return showKoeJobs || !isKuormaKoeJob(jobNumber);
+        return showKoeJobs ? isKuormaKoeJob(jobNumber) : !isKuormaKoeJob(jobNumber);
     });
     if (visibleSourceJobs.length === 0) {
         showMitatSplitMessage(ketjuQueueFilter
             ? 'Jonossa ei ole työnumeroita.'
-            : 'Ei tallennettuja mittoja. Käytä laskimessa "Siirrä"-nappia siirtääksesi tuloksia tänne.');
+            : (showKoeJobs
+                ? 'Ei koetöitä.'
+                : 'Ei tallennettuja mittoja. Käytä laskimessa "Siirrä"-nappia siirtääksesi tuloksia tänne.'));
         return;
     }
     
@@ -12858,6 +13032,7 @@ function loadMittatView() {
             jobBlocksAll: jobBlocksAll,
             jobShipDatesAll: jobShipDatesAll,
             itemBlocksAll: itemBlocksAll,
+            osasto: osasto,
             hitsausOsastoView: hitsausOsastoView,
             checkedHitsattuAll: checkedHitsattuAll,
             katselu: katselu,
@@ -13619,19 +13794,28 @@ function loadPaketitView() {
         paketitBackupBtn.style.display = isAdmin ? '' : 'none';
     }
 
+    syncKetjuPaketitBar();
     if (!paketitIndexLoaded) {
         container.innerHTML = '<p class="text-muted text-center">Ladataan paketteja…</p>';
         return;
     }
 
     const previouslyOpen = captureOpenPaketitJobNumbers();
-    let rows = paketitIndexJobs.slice();
+    const showKoePaketit = isKuormaShownInProduction();
+    let rows = showKoePaketit
+        ? koePaketitIndexJobs.filter(Boolean).map((row) => Object.assign({}, row, { koe: true }))
+        : paketitIndexJobs.slice();
 
     if (pendingJobDeepLink) {
         const deepRow = rows.find((row) => String(row.jobNumber) === String(pendingJobDeepLink));
-        if (!deepRow) {
-            const fallback = buildPaketitIndexRow(pendingJobDeepLink);
-            if (fallback) rows.push(fallback);
+        const deepKey = String(pendingJobDeepLink);
+        const deepIsKoe = isKuormaKoeJob(deepKey) || koePaketitIndexJobs.some((row) => String(row.jobNumber) === deepKey);
+        if (!deepRow && showKoePaketit === deepIsKoe) {
+            const indexed = showKoePaketit
+                ? koePaketitIndexJobs.find((row) => String(row.jobNumber) === deepKey)
+                : null;
+            const fallback = indexed || buildPaketitIndexRow(deepKey);
+            if (fallback) rows.push(showKoePaketit ? Object.assign({}, fallback, { koe: true }) : fallback);
         }
     }
 
@@ -13686,7 +13870,7 @@ function loadPaketitView() {
         html += `<div class="mitat-job-section">`;
         html += `<div class="mitat-job-header" onclick="togglePaketitJobDetails('${jobId}')" role="button" tabindex="0" aria-expanded="false" aria-controls="${jobId}" aria-label="Avaa/sulje työ ${jobNumber}">`;
         html += `<div class="d-flex align-items-center gap-2">`;
-        html += `<h4 class="mitat-job-title">Työ ${jobNumber}</h4>`;
+        html += `<h4 class="mitat-job-title">Työ ${jobNumber}${row.koe ? ' · Koetyö' : ''}</h4>`;
         html += `<span class="mitat-mini-label">(${itemCount} PAKATTU / ${packageCount} PAKETTIA)</span>`;
         html += `</div>`;
         html += `<div class="d-flex align-items-center gap-2">`;
@@ -13781,6 +13965,7 @@ function initPaketitDragAndDrop(container) {
                 }
                 localStorage.setItem('packedPackageNumbers', JSON.stringify(packedPackageNumbers));
                 dualWriteMitatState(jobNumber);
+                if (isKuormaKoeJob(jobNumber)) void syncKoePaketitIndexFromLocal(jobNumber);
                 loadPaketitView();
                 return;
             }
@@ -13798,7 +13983,8 @@ function initPaketitDragAndDrop(container) {
                 } else {
                     payload.checks.packageNumbers[itemName] = newPkgKey;
                 }
-                await writeJobPayloadToFirestore(jobNumber, payload);
+                if (isKoePakettiJob(jobNumber)) await persistKoePakettiPayload(jobNumber, payload);
+                else await writeJobPayloadToFirestore(jobNumber, payload);
                 loadPaketitView();
             })();
         });
@@ -13843,6 +14029,19 @@ async function renamePaketitItem(jobNumber, itemName, btn) {
 
         dualWriteMitatState(jobNumber);
         syncMitatInputsToFirestore(jobNumber);
+        if (isKuormaKoeJob(jobNumber)) void syncKoePaketitIndexFromLocal(jobNumber);
+    } else if (isKoePakettiJob(jobNumber)) {
+        const payload = await fetchKoePakettiPayload(jobNumber);
+        if (!payload || !payload.items || !payload.items[itemName]) {
+            showToast('Mittaa ei löydetty.', 'warning');
+            return;
+        }
+        if (payload.items[trimmedName]) {
+            showToast(`Nimi "${trimmedName}" on jo käytössä.`, 'warning');
+            return;
+        }
+        remapJobPayloadItemName(payload, itemName, trimmedName);
+        await persistKoePakettiPayload(jobNumber, payload);
     } else {
         const payload = await fetchPaketitJobPayload(jobNumber);
         if (!payload || !payload.items || !payload.items[itemName]) {
@@ -16183,6 +16382,7 @@ async function downloadPackingList(jobNumber) {
         packedTimestamps[`${jobNumber}-${nextPackageNumber}`] = new Date().toISOString();
         localStorage.setItem('packedTimestamps', JSON.stringify(packedTimestamps));
         dualWriteMitatState(jobNumber);
+        if (isKuormaKoeJob(jobNumber)) void syncKoePaketitIndexFromLocal(jobNumber);
         isPackingListMode = false;
         selectedPackingJobNumber = null;
         selectedPackingItems = {};
@@ -17336,20 +17536,32 @@ function renderHitsausStageBox(stageId, itemName, checked, safeKey, katselu, blo
     const boxClass = blocked
         ? 'preset-checkbox disabled'
         : (checked ? 'preset-checkbox checked' : 'preset-checkbox');
-    const title = blocked ? ' title="Merkitse ensin sahattu"' : '';
+    const blockedTitle = stageId === 'maalattu' ? 'Merkitse ensin hitsattu' : 'Merkitse ensin sahattu';
+    const title = blocked ? ` title="${blockedTitle}"` : '';
     const tab = blocked ? '-1' : '0';
     return `<span class="mitat-mini-label">${stageId}</span><div class="${boxClass}" role="checkbox" tabindex="${tab}" aria-checked="${checked}" aria-disabled="${blocked}" aria-label="${aria}"${title} onclick="event.stopPropagation(); toggleKoeDepartmentCheck('${safeKey}', '${stageId}', this)">${mark}</div>`;
 }
 
-function renderHitsausItemCheckpoints(ctx) {
+function renderFixedOsastoCheckpoints(ctx, stageIds) {
     const stage = itemDepartmentStage(ctx.jobNumber, ctx.itemName);
     const safeKey = sanitizeForAttribute(ctx.checkKey);
-    const hitsattuBlocked = !ctx.katselu && !stage.sahattu && !stage.hitsattu;
-    const pieces = [
-        renderHitsausStageBox('sahattu', ctx.itemName, stage.sahattu, safeKey, ctx.katselu, false),
-        renderHitsausStageBox('hitsattu', ctx.itemName, stage.hitsattu, safeKey, ctx.katselu, hitsattuBlocked)
-    ];
-    return pieces.join('<span class="mitat-checkpoint-separator">/</span>');
+    const pieces = stageIds.map((stageId) => {
+        const needsEarlier = (stageId === 'hitsattu' && !stage.sahattu) || (stageId === 'maalattu' && !stage.hitsattu);
+        const blocked = !ctx.katselu && !stage[stageId] && needsEarlier;
+        return renderHitsausStageBox(stageId, ctx.itemName, stage[stageId], safeKey, ctx.katselu, blocked);
+    });
+    return renderKoeStageBars(stage) + pieces.join('<span class="mitat-checkpoint-separator">/</span>');
+}
+
+function renderHitsausItemCheckpoints(ctx) {
+    return renderFixedOsastoCheckpoints(ctx, ['sahattu', 'hitsattu']);
+}
+
+function renderDepartmentItemCheckpoints(ctx, osasto) {
+    if (osasto === 'saha') return renderFixedOsastoCheckpoints(ctx, ['sahattu']);
+    if (osasto === 'hitsaus') return renderHitsausItemCheckpoints(ctx);
+    if (osasto === 'maalaamo') return renderFixedOsastoCheckpoints(ctx, ['sahattu', 'hitsattu', 'maalattu']);
+    return renderKoeItemCheckpoints(ctx);
 }
 
 function renderKoeItemCheckpoints(ctx) {
@@ -17451,9 +17663,7 @@ function refreshKoeItemStage(stageEl, jobNumber, itemName) {
         return;
     }
     const ctx = buildKoeCheckpointCtx(jobNumber, itemName);
-    stageEl.innerHTML = isHitsausOsastoView()
-        ? renderHitsausItemCheckpoints(ctx)
-        : renderKoeItemCheckpoints(ctx);
+    stageEl.innerHTML = renderDepartmentItemCheckpoints(ctx, selectedKokoonpanijaOsasto());
 }
 
 function refreshKoeBlockDoneCount(stageEl, jobNumber, itemName) {
@@ -17484,13 +17694,22 @@ function toggleKoeDepartmentCheck(checkKey, stage, sourceEl) {
     if (!jobNumber || !isKuormaKoeJob(jobNumber) || !KOE_CHAIN_IDS.includes(stage)) return;
     const itemName = checkKey.slice(jobNumber.length + 1);
     const current = itemDepartmentStage(jobNumber, itemName);
-    const hitsaus = isHitsausOsastoView();
-    if (hitsaus && stage !== 'sahattu' && stage !== 'hitsattu') return;
+    const osasto = selectedKokoonpanijaOsasto();
+    const fixedStages = osasto === 'saha'
+        ? ['sahattu']
+        : (osasto === 'hitsaus'
+            ? ['sahattu', 'hitsattu']
+            : (osasto === 'maalaamo' ? ['sahattu', 'hitsattu', 'maalattu'] : null));
+    if (fixedStages && !fixedStages.includes(stage)) return;
     const visibleEntry = koeVisibleStages(current).find((item) => item.id === stage);
-    const entry = hitsaus ? { id: stage, checked: !!current[stage] } : visibleEntry;
+    const entry = fixedStages ? { id: stage, checked: !!current[stage] } : visibleEntry;
     if (!entry) return;
-    if (hitsaus && stage === 'hitsattu' && !entry.checked && !current.sahattu) {
+    if (!entry.checked && stage === 'hitsattu' && !current.sahattu) {
         showToast('Merkitse ensin sahattu ennen hitsattu-merkintää.', 'warning');
+        return;
+    }
+    if (!entry.checked && stage === 'maalattu' && !current.hitsattu) {
+        showToast('Merkitse ensin hitsattu ennen maalattu-merkintää.', 'warning');
         return;
     }
     const stageEl = sourceEl && sourceEl.closest ? sourceEl.closest('.koe-item-stage') : null;
@@ -17787,6 +18006,7 @@ function deleteJobMitat(jobNumber) {
         forgetKuormaKoeJob(jobNumber);
         removeYleistaulukkoJob(jobNumber);
         removeKoeAjoitusJob(jobNumber, itemNames);
+        void writeKoePaketitIndexJob(jobNumber, null);
     } else {
         dualWriteMitatState(jobNumber, { forceDelete: true });
         syncMitatInputsToFirestore(jobNumber);

@@ -620,7 +620,7 @@
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <h2 style="color: var(--accent-color); margin: 0; font-size: 1.3rem;">Tuotanto</h2>
                     <div class="d-flex gap-2 align-items-center flex-wrap justify-content-end">
-                    <button class="btn btn-outline-secondary" id="kokoonpanijatBtn" type="button" style="font-size: 0.75rem; padding: 5px 10px;" onclick="openKokoonpanijatModal()">Kokoonpanijat</button>
+                    <button class="btn btn-outline-secondary" id="kokoonpanijatBtn" type="button" style="font-size: 0.75rem; padding: 5px 10px;" onclick="openKokoonpanijatModal()">Osasto</button>
                     <div class="d-flex gap-2 align-items-center" id="tuotantoToolbarActions" style="display:none;">
                         <button class="btn btn-primary" id="togglePackingListBtn" style="font-size: 0.75rem; padding: 5px 10px;" onclick="togglePackingListMode()">📦 Tee pakkausluettelo</button>
                         <div class="dropdown">
@@ -780,6 +780,10 @@
                         onkeydown="if(event.key==='Enter'){event.preventDefault();handlePaketitSearchInput(this.value);}"
                         autocomplete="off"
                         aria-label="Hae paketteja">
+                </div>
+                <div id="ketjuPaketitBackBar" class="ketju-queue-filter" hidden>
+                    <span>Paketit</span>
+                    <button type="button" class="btn btn-outline-secondary" onclick="returnToTuotantoketju()">Takaisin</button>
                 </div>
                 <div id="paketitContainer">
                     <p class="text-muted text-center">Ei pakattuja tuotteita. Tuotteet siirtyvät tänne, kun niistä tehdään pakkausluettelo.</p>
@@ -991,12 +995,14 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title" id="kokoonpanijatTitle">Kokoonpanijat</h5>
+                    <h5 class="modal-title" id="kokoonpanijatTitle">Osasto</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Sulje"></button>
                 </div>
                 <div class="modal-body">
                     <div id="kokoonpanijaOsasto" class="kokoonpanija-osasto" hidden>
+                        <button type="button" data-osasto="saha" onclick="setKokoonpanijaOsasto('saha')">Saha</button>
                         <button type="button" data-osasto="hitsaus" onclick="setKokoonpanijaOsasto('hitsaus')">Hitsaus</button>
+                        <button type="button" data-osasto="maalaamo" onclick="setKokoonpanijaOsasto('maalaamo')">Maalaamo</button>
                         <button type="button" data-osasto="listotus" onclick="setKokoonpanijaOsasto('listotus')">Listotus</button>
                     </div>
                     <div id="kokoonpanijatList" class="kokoonpanijat-modal-list mb-3"></div>
@@ -4469,10 +4475,10 @@
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.0/tesseract.min.js"></script>
 
-    <script src="app.js?v=20261202R3"></script>
+    <script src="app.js?v=20261202R8"></script>
     <script src="kuorma-kapasiteetti.js?v=20261119R2"></script>
     <script src="yleistaulukko.js?v=20261128R1"></script>
-    <script src="tuotantoketju.js?v=20261202R1"></script>
+    <script src="tuotantoketju.js?v=20261202R3"></script>
     <div id="mitatFullscreenRoot" class="mitat-fullscreen-root" hidden aria-hidden="true"></div>
 </body>
 </html>
