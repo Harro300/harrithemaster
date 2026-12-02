@@ -5853,6 +5853,50 @@ button.kk-move-day {
     width: 190px;
 }
 
+.tk-queue.is-openable {
+    cursor: pointer;
+}
+
+.tk-queue.is-openable:hover {
+    border-color: var(--tk-ink);
+}
+
+.tk-queue.is-openable .tk-head:focus-visible {
+    outline: 2px solid var(--tk-ink);
+    outline-offset: -2px;
+}
+
+.ketju-queue-filter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--tk-border, #e2dcd2);
+    border-radius: 8px;
+    background: var(--card-bg, #fff);
+    color: var(--text-color, #17181b);
+    font-size: 0.9rem;
+}
+
+.ketju-queue-filter[hidden] {
+    display: none !important;
+}
+
+.ketju-queue-filter-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+.ketju-queue-filter .btn {
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    padding: 5px 10px;
+}
+
 .tk-lanes {
     flex: 1 1 340px;
     min-width: 320px;

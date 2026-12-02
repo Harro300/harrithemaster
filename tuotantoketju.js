@@ -449,7 +449,7 @@
         return node;
     }
 
-    function queueColumn(title, items, kicker, osasto) {
+    function queueColumn(title, items, kicker, osasto, listOsasto) {
         const total = items.reduce((sum, item) => sum + item.count, 0);
         const section = element('section', 'tk-queue');
         section.setAttribute('aria-label', kicker ? title + ', ' + kicker.toLowerCase() : title);
@@ -462,6 +462,25 @@
         const list = element('div', 'tk-queue-list');
         items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip', osasto)));
         if (!items.length) list.appendChild(element('p', 'tk-queue-empty', 'Tyhjä'));
+        if (listOsasto) {
+            section.classList.add('is-openable');
+            const openList = () => {
+                if (typeof openKetjuQueueList !== 'function') return;
+                openKetjuQueueList(items.map((item) => item.jobNumber), listOsasto, title);
+            };
+            section.addEventListener('click', (event) => {
+                if (event.target.closest('.tk-chip')) return;
+                openList();
+            });
+            head.tabIndex = 0;
+            head.setAttribute('role', 'button');
+            head.setAttribute('aria-label', 'Avaa ' + title.toLowerCase() + 'jonon työlista');
+            head.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                openList();
+            });
+        }
         section.append(head, list);
         return section;
     }
@@ -551,13 +570,13 @@
     function renderChain(model) {
         const chain = element('div', 'tk-chain');
         chain.append(
-            queueColumn('Saha', model.queues.saha, 'Jono', 'hitsaus'),
+            queueColumn('Saha', model.queues.saha, 'Jono', 'hitsaus', 'hitsaus'),
             forkGraphic('Saha', 'Saha', 'Työstö'),
-            queueColumn('Hitsaus', model.queues.hitsaus, 'Jono', 'hitsaus'),
+            queueColumn('Hitsaus', model.queues.hitsaus, 'Jono', 'hitsaus', 'hitsaus'),
             laneColumn('Hitsaus', model.hitsausPeople, model.hitsausLanes, 'Ei hitsaajia', 'hitsaus'),
-            queueColumn('Maalaus', model.queues.maalaus, 'Jono', 'hitsaus'),
+            queueColumn('Maalaus', model.queues.maalaus, 'Jono', 'hitsaus', 'listotus'),
             forkGraphic('Ripustus', 'Ripustus', 'Maalari'),
-            queueColumn('Listotus', model.queues.listotus, 'Jono', 'listotus'),
+            queueColumn('Listotus', model.queues.listotus, 'Jono', 'listotus', 'listotus'),
             laneColumn('Listotus', model.listotusPeople, model.listotusLanes, 'Ei listottajia', 'listotus'),
             queueColumn('Tehty', model.queues.tehty, 'Valmis', 'listotus'),
             connector(),

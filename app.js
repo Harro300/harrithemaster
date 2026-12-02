@@ -90,6 +90,7 @@ let isMateriaaliVarastoView = false;
 let isKuormaKapasiteettiView = false;
 let isYleistaulukkoView = false;
 let isTuotantoketjuView = false;
+let ketjuQueueFilter = null;
 let selectedLapivientiWeek = null;
 let lapivientiShowIdentifiers = false;
 let selectedMaaliVarastoWeek = null;
@@ -7786,7 +7787,8 @@ function syncKoeNakymaMenu() {
     setTuotantoNakyma('lista');
 }
 
-function setTuotantoNakyma(value) {
+function setTuotantoNakyma(value, options) {
+    if (!options || !options.keepKetjuQueue) ketjuQueueFilter = null;
     if (isWarehouseUser && value !== 'materiaali') return;
     if (!isKuormaShownInProduction() && (value === 'kuorma' || value === 'yleistaulukko' || value === 'tuotantoketju')) {
         value = 'lista';
@@ -7802,6 +7804,42 @@ function setTuotantoNakyma(value) {
     isTuotantoketjuView = value === 'tuotantoketju';
     closeTuotantoDisplayOptionsMenu();
     showMitatForDisplayOptions();
+}
+
+function syncKetjuQueueFilterBar() {
+    const bar = document.getElementById('ketjuQueueFilterBar');
+    const text = document.getElementById('ketjuQueueFilterText');
+    if (!bar) return;
+    const onList = !isTuotantoContentView && !isLapivientiView && !isMateriaaliVarastoView
+        && !isKuormaKapasiteettiView && !isYleistaulukkoView && !isTuotantoketjuView;
+    const show = !!(ketjuQueueFilter && onList);
+    bar.hidden = !show;
+    if (show && text) text.textContent = ketjuQueueFilter.title + '-jono · vain tämän jonon työnumerot';
+}
+
+function openKetjuQueueList(jobNumbers, osasto, title) {
+    const ids = new Set((jobNumbers || []).map((jobNumber) => String(jobNumber)));
+    ketjuQueueFilter = { ids: ids, title: String(title || 'Jono') };
+    if (window.Tuotantoketju && typeof Tuotantoketju.close === 'function') Tuotantoketju.close();
+    const next = osasto === 'hitsaus' ? 'hitsaus' : 'listotus';
+    localStorage.setItem('kokoonpanijaOsasto', next);
+    selectedKokoonpanijaId = null;
+    if (next === 'hitsaus') clearPackingListMode();
+    renderKokoonpanijaOsastoSwitch();
+    setTuotantoNakyma('lista', { keepKetjuQueue: true });
+}
+
+function clearKetjuQueueFilter() {
+    if (!ketjuQueueFilter) {
+        syncKetjuQueueFilterBar();
+        return;
+    }
+    ketjuQueueFilter = null;
+    loadMittatView();
+}
+
+function returnToTuotantoketju() {
+    setTuotantoNakyma('tuotantoketju');
 }
 
 function collectVisibleProductionItems(filterJobNumber) {
@@ -12668,6 +12706,7 @@ function loadMittatView() {
     if (!isTuotantoketjuView && window.Tuotantoketju && typeof Tuotantoketju.releaseHold === 'function') {
         Tuotantoketju.releaseHold();
     }
+    syncKetjuQueueFilterBar();
     const katselu = isKatseluMode();
     applyTuotantoDisplayModeUi();
     const container = document.getElementById('mittatContainer');
@@ -12747,9 +12786,14 @@ function loadMittatView() {
     const showKoeJobs = !!(window.KuormaKapasiteetti
         && typeof KuormaKapasiteetti.isShownInProduction === 'function'
         && KuormaKapasiteetti.isShownInProduction());
-    const visibleSourceJobs = Object.keys(mittatData).filter((jobNumber) => showKoeJobs || !isKuormaKoeJob(jobNumber));
+    const visibleSourceJobs = Object.keys(mittatData).filter((jobNumber) => {
+        if (ketjuQueueFilter && !ketjuQueueFilter.ids.has(String(jobNumber))) return false;
+        return showKoeJobs || !isKuormaKoeJob(jobNumber);
+    });
     if (visibleSourceJobs.length === 0) {
-        showMitatSplitMessage('Ei tallennettuja mittoja. Käytä laskimessa "Siirrä"-nappia siirtääksesi tuloksia tänne.');
+        showMitatSplitMessage(ketjuQueueFilter
+            ? 'Jonossa ei ole työnumeroita.'
+            : 'Ei tallennettuja mittoja. Käytä laskimessa "Siirrä"-nappia siirtääksesi tuloksia tänne.');
         return;
     }
     
@@ -12823,6 +12867,11 @@ function loadMittatView() {
     
     if (html === '' && mitatSearchQuery) {
         showMitatSplitMessage(`Ei hakutuloksia haulle "<strong>${mitatSearchQuery}</strong>".`);
+        applyPendingJobDeepLink();
+        return;
+    }
+    if (html === '' && ketjuQueueFilter) {
+        showMitatSplitMessage('Jonossa ei ole työnumeroita.');
         applyPendingJobDeepLink();
         return;
     }
@@ -17300,12 +17349,6 @@ function renderHitsausItemCheckpoints(ctx) {
         renderHitsausStageBox('sahattu', ctx.itemName, stage.sahattu, safeKey, ctx.katselu, false),
         renderHitsausStageBox('hitsattu', ctx.itemName, stage.hitsattu, safeKey, ctx.katselu, hitsattuBlocked)
     ];
-    if (ctx.hasLasilistat) {
-        const aria = escapeHtmlText(`Lasilistat tehty ${ctx.itemName}`);
-        const mark = ctx.isChecked ? '✓' : '';
-        const boxClass = ctx.isChecked ? 'preset-checkbox checked' : 'preset-checkbox';
-        pieces.push(`<span class="mitat-mini-label">lasilistat</span><div class="${boxClass} mitat-checkpoint-readonly" role="img" aria-label="${aria}">${mark}</div>`);
-    }
     return pieces.join('<span class="mitat-checkpoint-separator">/</span>');
 }
 
