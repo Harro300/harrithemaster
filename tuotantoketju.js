@@ -507,7 +507,7 @@
         return node;
     }
 
-    function queueColumn(title, items, kicker, osasto, listOsasto, openPaketit) {
+    function queueColumn(title, items, kicker, osasto, listOsasto, openPaketit, onlyDone, stage) {
         const total = items.reduce((sum, item) => sum + item.count, 0);
         const section = element('section', 'tk-queue');
         section.setAttribute('aria-label', kicker ? title + ', ' + kicker.toLowerCase() : title);
@@ -528,7 +528,10 @@
                     return;
                 }
                 if (typeof openKetjuQueueList !== 'function') return;
-                openKetjuQueueList(items.map((item) => item.jobNumber), listOsasto, title);
+                openKetjuQueueList(items.map((item) => item.jobNumber), listOsasto, title, {
+                    onlyDone: !!onlyDone,
+                    stage: stage || ''
+                });
             };
             section.addEventListener('click', (event) => {
                 if (event.target.closest('.tk-chip')) return;
@@ -536,7 +539,9 @@
             });
             head.tabIndex = 0;
             head.setAttribute('role', 'button');
-            head.setAttribute('aria-label', openPaketit ? 'Avaa paketit-sivu' : ('Avaa ' + title.toLowerCase() + 'jonon työlista'));
+            head.setAttribute('aria-label', openPaketit
+                ? 'Avaa paketit-sivu'
+                : (onlyDone ? 'Avaa tehtyjen tuotteiden työlista' : ('Avaa ' + title.toLowerCase() + 'jonon työlista')));
             head.addEventListener('keydown', (event) => {
                 if (event.key !== 'Enter' && event.key !== ' ') return;
                 event.preventDefault();
@@ -632,15 +637,15 @@
     function renderChain(model) {
         const chain = element('div', 'tk-chain');
         chain.append(
-            queueColumn('Saha', model.queues.saha, 'Jono', 'hitsaus', 'saha'),
+            queueColumn('Saha', model.queues.saha, 'Jono', 'hitsaus', 'saha', false, false, 'saha'),
             forkGraphic('Saha', 'Saha', 'Työstö'),
-            queueColumn('Hitsaus', model.queues.hitsaus, 'Jono', 'hitsaus', 'hitsaus'),
+            queueColumn('Hitsaus', model.queues.hitsaus, 'Jono', 'hitsaus', 'hitsaus', false, false, 'hitsaus'),
             laneColumn('Hitsaus', model.hitsausPeople, model.hitsausLanes, 'Ei hitsaajia', 'hitsaus'),
-            queueColumn('Maalaus', model.queues.maalaus, 'Jono', 'hitsaus', 'maalaamo'),
+            queueColumn('Maalaus', model.queues.maalaus, 'Jono', 'hitsaus', 'maalaamo', false, false, 'maalaus'),
             forkGraphic('Ripustus', 'Ripustus', 'Maalari'),
-            queueColumn('Listotus', model.queues.listotus, 'Jono', 'listotus', 'listotus'),
+            queueColumn('Listotus', model.queues.listotus, 'Jono', 'listotus', 'listotus', false, false, 'listotus'),
             laneColumn('Listotus', model.listotusPeople, model.listotusLanes, 'Ei listottajia', 'listotus'),
-            queueColumn('Tehty', model.queues.tehty, 'Valmis', 'listotus'),
+            queueColumn('Tehty', model.queues.tehty, 'Valmis', 'listotus', 'listotus', false, true, 'tehty'),
             connector(),
             queueColumn('Pakattu', model.queues.pakattu, 'Valmis', 'listotus', null, true)
         );
@@ -698,12 +703,20 @@
         paintDialog();
     }
 
+    function queueJobIds(stage) {
+        const rows = buildModel().queues[String(stage || '')] || [];
+        const ids = new Set();
+        rows.forEach((row) => ids.add(String(row.jobNumber)));
+        return ids;
+    }
+
     window.Tuotantoketju = {
         mount: mount,
         unmount: unmount,
         refresh: refresh,
         close: closeDialog,
         releaseHold: releaseHold,
-        isHoldingOsasto: function () { return holdingOsasto; }
+        isHoldingOsasto: function () { return holdingOsasto; },
+        queueJobIds: queueJobIds
     };
 })();

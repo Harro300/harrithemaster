@@ -7934,20 +7934,70 @@ function setTuotantoNakyma(value, options) {
     showMitatForDisplayOptions();
 }
 
+function osastoQueueMeta(osasto) {
+    if (osasto === 'saha') return { stage: 'saha', title: 'Saha' };
+    if (osasto === 'hitsaus') return { stage: 'hitsaus', title: 'Hitsaus' };
+    if (osasto === 'maalaamo') return { stage: 'maalaus', title: 'Maalaus' };
+    return { stage: 'listotus', title: 'Listotus' };
+}
+
+function queueStageOsasto(stage) {
+    if (stage === 'saha' || stage === 'hitsaus') return stage;
+    if (stage === 'maalaus') return 'maalaamo';
+    return 'listotus';
+}
+
+function ensureDepartmentQueueFilter() {
+    if (!isKuormaShownInProduction()) return;
+    const osasto = selectedKokoonpanijaOsasto();
+    const meta = osastoQueueMeta(osasto);
+    if (!ketjuQueueFilter) {
+        ketjuQueueFilter = {
+            ids: new Set(),
+            title: meta.title,
+            onlyDone: false,
+            stage: meta.stage,
+            showAll: true
+        };
+        return;
+    }
+    if (queueStageOsasto(ketjuQueueFilter.stage) === osasto) return;
+    ketjuQueueFilter.title = meta.title;
+    ketjuQueueFilter.stage = meta.stage;
+    ketjuQueueFilter.onlyDone = false;
+}
+
 function syncKetjuQueueFilterBar() {
     const bar = document.getElementById('ketjuQueueFilterBar');
     const text = document.getElementById('ketjuQueueFilterText');
     if (!bar) return;
     const onList = !isTuotantoContentView && !isLapivientiView && !isMateriaaliVarastoView
         && !isKuormaKapasiteettiView && !isYleistaulukkoView && !isTuotantoketjuView;
+    if (onList) ensureDepartmentQueueFilter();
     const show = !!(ketjuQueueFilter && onList);
     bar.hidden = !show;
-    if (show && text) text.textContent = ketjuQueueFilter.title + '-jono · vain tämän jonon työnumerot';
+    if (show && text) {
+        text.textContent = ketjuQueueFilter.showAll
+            ? ketjuQueueFilter.title + ' · kaikki työt'
+            : (ketjuQueueFilter.onlyDone
+                ? 'Tehty · vain tehdyt tuotteet'
+                : ketjuQueueFilter.title + '-jono · vain tämän jonon työnumerot');
+    }
+    const clearBtn = document.getElementById('ketjuQueueFilterClear');
+    if (clearBtn && show) {
+        clearBtn.textContent = ketjuQueueFilter.showAll ? 'Näytä tuotejono' : 'Näytä kaikki työt';
+    }
 }
 
-function openKetjuQueueList(jobNumbers, osasto, title) {
+function openKetjuQueueList(jobNumbers, osasto, title, options) {
     const ids = new Set((jobNumbers || []).map((jobNumber) => String(jobNumber)));
-    ketjuQueueFilter = { ids: ids, title: String(title || 'Jono') };
+    ketjuQueueFilter = {
+        ids: ids,
+        title: String(title || 'Jono'),
+        onlyDone: !!(options && options.onlyDone),
+        stage: options && options.stage ? String(options.stage) : '',
+        showAll: false
+    };
     if (window.Tuotantoketju && typeof Tuotantoketju.close === 'function') Tuotantoketju.close();
     const next = osasto === 'saha' || osasto === 'hitsaus' || osasto === 'maalaamo' ? osasto : 'listotus';
     localStorage.setItem('kokoonpanijaOsasto', next);
@@ -7963,7 +8013,7 @@ function clearKetjuQueueFilter() {
         syncKetjuQueueFilterBar();
         return;
     }
-    ketjuQueueFilter = null;
+    ketjuQueueFilter.showAll = !ketjuQueueFilter.showAll;
     loadMittatView();
 }
 
@@ -11669,6 +11719,16 @@ function jobHasGreenTekijaFrom(green, jobNumber) {
     return getJobTekijaIds(jobNumber).some((id) => String(green[id] || '') === String(jobNumber));
 }
 
+function jobShowsGreenOnOsasto(jobNumber, osasto) {
+    if (osasto !== 'hitsaus' && osasto !== 'listotus') return false;
+    const green = getGreenJobs();
+    return getJobTekijaIds(jobNumber).some((id) => {
+        if (String(green[id] || '') !== String(jobNumber)) return false;
+        const hitsaaja = isHitsausWorkerId(id);
+        return osasto === 'hitsaus' ? hitsaaja : !hitsaaja;
+    });
+}
+
 function getGreenMarkedAtAll() {
     const raw = JSON.parse(localStorage.getItem('kokoonpanijaGreenMarkedAt') || '{}');
     return raw && typeof raw === 'object' ? raw : {};
@@ -12533,6 +12593,19 @@ function applyFrozenMitatItemOrder(visibleNames, frozenNames, liveSorted) {
     return known.concat(unknown);
 }
 
+function jobOsastoProgress(jobNumber, itemNames, osasto, maps) {
+    const names = itemNames || [];
+    const label = osasto === 'saha' ? 'sahattu'
+        : (osasto === 'hitsaus' ? 'hitsattu'
+            : (osasto === 'maalaamo' ? 'maalattu' : 'tehty'));
+    const store = osasto === 'saha' ? maps && maps.sahattu
+        : (osasto === 'hitsaus' ? maps && maps.hitsattu
+            : (osasto === 'maalaamo' ? maps && maps.maalattu : maps && maps.tehty));
+    const source = store || {};
+    const count = names.filter((itemName) => source[`${jobNumber}-${itemName}`]).length;
+    return { count: count, total: names.length, label: label };
+}
+
 // Load and display Mitat view
 function buildMitatJobSectionHtml(jobNumber, ctx) {
     const mittatData = ctx.mittatData;
@@ -12593,8 +12666,22 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             );
             visibleItemNames.splice(0, visibleItemNames.length, ...onCart);
         }
-        const totalCount = itemNames.length;
-        const doneCount = itemNames.filter((itemName) => doneMitat[`${jobNumber}-${itemName}`]).length;
+        if (ketjuQueueFilter && ketjuQueueFilter.onlyDone && !ketjuQueueFilter.showAll) {
+            const doneOnly = visibleItemNames.filter((itemName) => {
+                const key = `${jobNumber}-${itemName}`;
+                return !!doneMitat[key] && !packedMitat[key];
+            });
+            if (!doneOnly.length) return '';
+            visibleItemNames.splice(0, visibleItemNames.length, ...doneOnly);
+        }
+        const progress = jobOsastoProgress(jobNumber, itemNames, osasto, {
+            sahattu: checkedSahattuAll,
+            hitsattu: checkedHitsattuAll,
+            maalattu: osasto === 'maalaamo' ? readJsonMap('checkedMaalattu') : null,
+            tehty: doneMitat
+        });
+        const totalCount = progress.total;
+        const doneCount = progress.count;
 
         const isFullyPacked = itemNames.length > 0 &&
             itemNames.every((itemName) => packedMitat[`${jobNumber}-${itemName}`]);
@@ -12614,7 +12701,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         const jobTitleClass = [
             'mitat-job-title',
             isShowingHiddenItems && jobHasHiddenItems ? 'mitat-job-title-blink' : '',
-            jobHasGreenTekija(jobNumber) ? 'mitat-job-title--green' : ''
+            jobShowsGreenOnOsasto(jobNumber, osasto) ? 'mitat-job-title--green' : ''
         ].filter(Boolean).join(' ');
         html += `<h4 class="${jobTitleClass}">`;
         html += `<span>Työ </span>`;
@@ -12658,7 +12745,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         const progressCircumference = 2 * Math.PI * 15.5;
         const progressPercent = totalCount > 0 ? doneCount / totalCount : 0;
         const progressOffset = (progressCircumference * (1 - progressPercent)).toFixed(2);
-        html += `<div class="mitat-job-progress" id="${jobId}-done-counter" title="${doneCount}/${totalCount} tehty">`;
+        html += `<div class="mitat-job-progress" id="${jobId}-done-counter" title="${doneCount}/${totalCount} ${progress.label}">`;
         html += `<svg viewBox="0 0 36 36" class="mitat-job-progress-ring" aria-hidden="true">`;
         html += `<circle class="mitat-job-progress-track" cx="18" cy="18" r="15.5"></circle>`;
         html += `<circle class="mitat-job-progress-fill" id="${jobId}-progress-fill" cx="18" cy="18" r="15.5" stroke-dasharray="${progressCircumference.toFixed(2)}" stroke-dashoffset="${progressOffset}"></circle>`;
@@ -12778,10 +12865,16 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             html += `<p class="text-muted small mb-0 px-2 py-2">${emptyMsg}</p>`;
         }
 
+        const showMaalausReady = osasto === 'maalaamo' && isKuormaKoeJob(jobNumber);
         const showKarryGroups = osasto === 'saha' || osasto === 'hitsaus';
-        const itemGroups = showKarryGroups
-            ? getMitatItemKarryGroups(jobNumber, visibleItemNames, sahaKarrytAll)
-            : getMitatItemBlockGroups(jobNumber, visibleItemNames, jobBlockList, itemBlocksAll);
+        const itemGroups = showMaalausReady
+            ? getMitatMaalausReadyGroups(jobNumber, visibleItemNames, checkedHitsattuAll, readJsonMap('checkedMaalattu'))
+            : (showKarryGroups
+                ? getMitatItemKarryGroups(jobNumber, visibleItemNames, sahaKarrytAll)
+                : getMitatItemBlockGroups(jobNumber, visibleItemNames, jobBlockList, itemBlocksAll));
+        const visibleGroups = ketjuQueueFilter && ketjuQueueFilter.onlyDone && !ketjuQueueFilter.showAll
+            ? itemGroups.filter((group) => (group.items || []).length > 0)
+            : itemGroups;
         const karryPick = osasto === 'hitsaus'
             && pendingKarryPick
             && String(pendingKarryPick.jobNumber) === String(jobNumber)
@@ -12791,9 +12884,21 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         if (karryPick) {
             html += `<p class="mitat-karry-pick-note">Valitse kärry tuotelistasta.</p>`;
         }
-        itemGroups.forEach((group) => {
+        visibleGroups.forEach((group) => {
+            const showReadyHeader = showMaalausReady && !!group.name;
             const showKarryHeader = showKarryGroups && !!group.name;
-            const showBlockHeader = !showKarryGroups && hasJobBlocks && group.name;
+            const showBlockHeader = !showKarryGroups && !showMaalausReady && hasJobBlocks && group.name;
+            if (showReadyHeader) {
+                const readyCountLabel = group.items.length === 1 ? 'tuote' : 'tuotetta';
+                const readyGroupClass = group.tone === 'blocked'
+                    ? 'mitat-karry-group mitat-karry-group--muu'
+                    : 'mitat-karry-group';
+                html += `<div class="${readyGroupClass}">`;
+                html += `<div class="mitat-karry-header">`;
+                html += `<span class="mitat-karry-name">${escapeHtmlText(group.name)}</span>`;
+                html += `<span class="mitat-karry-count">${group.items.length} ${readyCountLabel}</span>`;
+                html += `</div>`;
+            }
             if (showKarryHeader) {
                 const karryCountLabel = group.items.length === 1 ? 'tuote' : 'tuotetta';
                 const holder = osasto === 'hitsaus' ? hitsausKarryHolder(jobNumber, group.cart) : null;
@@ -13128,7 +13233,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             
             html += `</div>`;
             });
-            if (showKarryHeader || showBlockHeader) {
+            if (showReadyHeader || showKarryHeader || showBlockHeader) {
                 html += `</div>`;
             }
         });
@@ -13273,16 +13378,20 @@ function loadMittatView() {
     applyTuotantoContentViewUi();
     if (isTuotantoketjuView && container) container.innerHTML = '';
     if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) return;
+
+    if (ketjuQueueFilter && ketjuQueueFilter.stage && window.Tuotantoketju && typeof Tuotantoketju.queueJobIds === 'function') {
+        ketjuQueueFilter.ids = Tuotantoketju.queueJobIds(ketjuQueueFilter.stage);
+    }
     
     const showKoeJobs = !!(window.KuormaKapasiteetti
         && typeof KuormaKapasiteetti.isShownInProduction === 'function'
         && KuormaKapasiteetti.isShownInProduction());
     const visibleSourceJobs = Object.keys(mittatData).filter((jobNumber) => {
-        if (ketjuQueueFilter && !ketjuQueueFilter.ids.has(String(jobNumber))) return false;
+        if (ketjuQueueFilter && !ketjuQueueFilter.showAll && !ketjuQueueFilter.ids.has(String(jobNumber))) return false;
         return showKoeJobs ? isKuormaKoeJob(jobNumber) : !isKuormaKoeJob(jobNumber);
     });
     if (visibleSourceJobs.length === 0) {
-        showMitatSplitMessage(ketjuQueueFilter
+        showMitatSplitMessage(ketjuQueueFilter && !ketjuQueueFilter.showAll
             ? 'Jonossa ei ole työnumeroita.'
             : (showKoeJobs
                 ? 'Ei koetöitä.'
@@ -13325,8 +13434,8 @@ function loadMittatView() {
             if (!bShip) return -1;
             return aShip < bShip ? -1 : 1;
         }
-        const aGreen = jobHasGreenTekija(a);
-        const bGreen = jobHasGreenTekija(b);
+        const aGreen = jobShowsGreenOnOsasto(a, osasto);
+        const bGreen = jobShowsGreenOnOsasto(b, osasto);
         if (aGreen !== bGreen) return aGreen ? -1 : 1;
         if (aGreen && bGreen) {
             const markedDiff = getGreenMarkedAt(b) - getGreenMarkedAt(a);
@@ -13364,7 +13473,7 @@ function loadMittatView() {
         applyPendingJobDeepLink();
         return;
     }
-    if (html === '' && ketjuQueueFilter) {
+    if (html === '' && ketjuQueueFilter && !ketjuQueueFilter.showAll) {
         showMitatSplitMessage('Jonossa ei ole työnumeroita.');
         applyPendingJobDeepLink();
         return;
@@ -13547,7 +13656,7 @@ function setupMitatSplitLayout() {
         if (section.querySelector('.mitat-job-title-blink')) {
             title.classList.add('mitat-job-title-blink');
         }
-        if (jobHasGreenTekija(jobNumber)) {
+        if (section.querySelector('.mitat-job-title--green')) {
             title.classList.add('mitat-job-title--green');
         }
         textWrap.appendChild(title);
@@ -15395,6 +15504,25 @@ function getMitatItemKarryGroups(jobNumber, itemNames, karryt) {
     return groups;
 }
 
+function getMitatMaalausReadyGroups(jobNumber, itemNames, hitsattuMap, maalattuMap) {
+    const ready = [];
+    const blocked = [];
+    const painted = [];
+    (itemNames || []).forEach((itemName) => {
+        const key = `${jobNumber}-${itemName}`;
+        const hitsattu = !!(hitsattuMap && hitsattuMap[key]);
+        const maalattu = !!(maalattuMap && maalattuMap[key]);
+        if (hitsattu && !maalattu) ready.push(itemName);
+        else if (!hitsattu && !maalattu) blocked.push(itemName);
+        else painted.push(itemName);
+    });
+    const groups = [];
+    if (ready.length) groups.push({ name: 'Maalattavissa', tone: 'ready', items: ready });
+    if (blocked.length) groups.push({ name: 'Ei maalattavissa', tone: 'blocked', items: blocked });
+    if (painted.length) groups.push({ name: null, tone: 'plain', items: painted });
+    return groups;
+}
+
 function sortBlockGroupsByShipDate(groups) {
     const dated = [];
     const undated = [];
@@ -15727,6 +15855,21 @@ function toggleKarryMode() {
     loadMittatView();
 }
 
+function selectSawnKarryItems(jobNumber) {
+    const items = readJsonMap('mittatData')[jobNumber] || {};
+    const sahattu = readJsonMap('checkedSahattu');
+    const karryt = readJsonMap('sahaKarryt');
+    const hidden = readJsonMap('hiddenMitatItems');
+    const selected = {};
+    Object.keys(items).forEach((itemName) => {
+        const checkKey = `${jobNumber}-${itemName}`;
+        if (!sahattu[checkKey] || karryt[checkKey]) return;
+        if (!isShowingHiddenItems && hidden[checkKey]) return;
+        selected[`${jobNumber}||${itemName}`] = true;
+    });
+    return selected;
+}
+
 function startKarryForJob(jobNumber) {
     const already = isKarryMode && selectedKarryJobNumber === jobNumber;
     if (already) {
@@ -15737,7 +15880,7 @@ function startKarryForJob(jobNumber) {
         clearBlockAssignMode();
         isKarryMode = true;
         selectedKarryJobNumber = jobNumber;
-        selectedKarryItems = {};
+        selectedKarryItems = selectSawnKarryItems(jobNumber);
     }
     loadMittatView();
 }
@@ -15749,7 +15892,7 @@ function selectKarryJob(jobNumber) {
         selectedKarryItems = {};
     } else {
         selectedKarryJobNumber = jobNumber;
-        selectedKarryItems = {};
+        selectedKarryItems = selectSawnKarryItems(jobNumber);
     }
     loadMittatView();
 }
@@ -18276,17 +18419,20 @@ function updateJobDoneCounter(jobNumber) {
     if (!wrapperElement || !fillElement || !textElement) return;
 
     const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
-    const doneMitat = JSON.parse(localStorage.getItem('doneMitat') || '{}');
     const itemNames = Object.keys(mittatData[jobNumber] || {});
-    const totalCount = itemNames.length;
-    const doneCount = itemNames.filter((itemName) => doneMitat[`${jobNumber}-${itemName}`]).length;
+    const progress = jobOsastoProgress(jobNumber, itemNames, selectedKokoonpanijaOsasto(), {
+        sahattu: readJsonMap('checkedSahattu'),
+        hitsattu: readJsonMap('checkedHitsattu'),
+        maalattu: readJsonMap('checkedMaalattu'),
+        tehty: JSON.parse(localStorage.getItem('doneMitat') || '{}')
+    });
     const circumference = 2 * Math.PI * 15.5;
-    const percent = totalCount > 0 ? doneCount / totalCount : 0;
+    const percent = progress.total > 0 ? progress.count / progress.total : 0;
     const offset = circumference * (1 - percent);
 
     fillElement.style.strokeDashoffset = offset.toFixed(2);
-    textElement.textContent = `${doneCount}/${totalCount}`;
-    wrapperElement.title = `${doneCount}/${totalCount} tehty`;
+    textElement.textContent = `${progress.count}/${progress.total}`;
+    wrapperElement.title = `${progress.count}/${progress.total} ${progress.label}`;
 }
 
 // Toggle mitta checkbox (tehty)
