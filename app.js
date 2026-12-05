@@ -7948,7 +7948,10 @@ function queueStageOsasto(stage) {
 }
 
 function ensureDepartmentQueueFilter() {
-    if (!isKuormaShownInProduction()) return;
+    if (!isKuormaShownInProduction()) {
+        ketjuQueueFilter = null;
+        return;
+    }
     const osasto = selectedKokoonpanijaOsasto();
     const meta = osastoQueueMeta(osasto);
     if (!ketjuQueueFilter) {
