@@ -234,6 +234,7 @@ function getMitatStateFromLocalStorage() {
         doneMitat: JSON.parse(localStorage.getItem('doneMitat') || '{}'),
         packedMitat: JSON.parse(localStorage.getItem('packedMitat') || '{}'),
         packedPackageNumbers: JSON.parse(localStorage.getItem('packedPackageNumbers') || '{}'),
+        sahaKarryt: JSON.parse(localStorage.getItem('sahaKarryt') || '{}'),
         hiddenMitatItems: JSON.parse(localStorage.getItem('hiddenMitatItems') || '{}'),
         mittatNotes: JSON.parse(localStorage.getItem('mittatNotes') || '{}'),
         packedTimestamps: JSON.parse(localStorage.getItem('packedTimestamps') || '{}'),
@@ -254,6 +255,7 @@ function applyMitatStateToLocalStorage(state) {
     localStorage.setItem('doneMitat', JSON.stringify(state.doneMitat || {}));
     localStorage.setItem('packedMitat', JSON.stringify(state.packedMitat || {}));
     localStorage.setItem('packedPackageNumbers', JSON.stringify(state.packedPackageNumbers || {}));
+    localStorage.setItem('sahaKarryt', JSON.stringify(state.sahaKarryt || {}));
     localStorage.setItem('hiddenMitatItems', JSON.stringify(state.hiddenMitatItems || {}));
     localStorage.setItem('mittatNotes', JSON.stringify(state.mittatNotes || {}));
     localStorage.setItem('packedTimestamps', JSON.stringify(state.packedTimestamps || {}));
@@ -281,6 +283,7 @@ function emptyMitatState() {
         doneMitat: {},
         packedMitat: {},
         packedPackageNumbers: {},
+        sahaKarryt: {},
         hiddenMitatItems: {},
         mittatNotes: {},
         packedTimestamps: {},
@@ -300,6 +303,7 @@ const JOB_ITEM_STATE_MAPS = [
     'doneMitat',
     'packedMitat',
     'packedPackageNumbers',
+    'sahaKarryt',
     'hiddenMitatItems',
     'itemBlocks'
 ];
@@ -374,6 +378,7 @@ function absorbJobPayload(state, payload) {
     mergePrefixedJobChecks(state.doneMitat, jobNumber, checks.done);
     mergePrefixedJobChecks(state.packedMitat, jobNumber, checks.packed);
     mergePrefixedJobChecks(state.packedPackageNumbers, jobNumber, checks.packageNumbers);
+    mergePrefixedJobChecks(state.sahaKarryt, jobNumber, checks.karryt);
     mergePrefixedJobChecks(state.hiddenMitatItems, jobNumber, checks.hidden);
     if (payload.notes && payload.notes.job) {
         state.mittatNotes[`job-${jobNumber}`] = payload.notes.job;
@@ -695,7 +700,8 @@ function buildTuotantoJobPayload(jobNumber) {
             done: mapJobItemValues(state.doneMitat, jobNumber, itemNames),
             packed: mapJobItemValues(state.packedMitat, jobNumber, itemNames),
             hidden: mapJobItemValues(state.hiddenMitatItems, jobNumber, itemNames),
-            packageNumbers: mapJobItemValues(state.packedPackageNumbers, jobNumber, itemNames)
+            packageNumbers: mapJobItemValues(state.packedPackageNumbers, jobNumber, itemNames),
+            karryt: mapJobItemValues(state.sahaKarryt, jobNumber, itemNames)
         },
         notes,
         jobBlocks: Array.isArray(state.jobBlocks[jobNumber]) ? state.jobBlocks[jobNumber] : [],
@@ -11303,11 +11309,17 @@ function omitPendingKokoonpanijatState(state) {
         if (isKokoonpanijaDeletePending(userId)) return;
         greenJobs[userId] = state.greenJobs[userId];
     });
+    const karryVaraukset = {};
+    Object.keys(state.karryVaraukset || {}).forEach((userId) => {
+        if (isKokoonpanijaDeletePending(userId)) return;
+        karryVaraukset[userId] = state.karryVaraukset[userId];
+    });
     return {
         users: users,
         assignments: assignments,
         greenJobs: greenJobs,
         greenMarkedAt: state.greenMarkedAt || {},
+        karryVaraukset: karryVaraukset,
         deletedIds: deletedKokoonpanijaIdList()
     };
 }
@@ -11385,6 +11397,157 @@ function saveGreenJobs(map) {
     void syncKokoonpanijatToFirestore();
 }
 
+function normalizeHitsausKarryVaraukset(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).forEach((userId) => {
+        const row = raw[userId];
+        if (!row || typeof row !== 'object') return;
+        const jobNumber = String(row.jobNumber || '').trim();
+        const cart = String(row.cart || '').trim();
+        if (!String(userId).trim() || !jobNumber || !cart) return;
+        out[String(userId)] = { jobNumber: jobNumber, cart: cart };
+    });
+    return out;
+}
+
+function getHitsausKarryVaraukset() {
+    try {
+        return normalizeHitsausKarryVaraukset(JSON.parse(localStorage.getItem('hitsausKarryVaraukset') || '{}'));
+    } catch (error) {
+        return {};
+    }
+}
+
+function writeHitsausKarryVaraukset(map) {
+    localStorage.setItem('hitsausKarryVaraukset', JSON.stringify(normalizeHitsausKarryVaraukset(map)));
+}
+
+function saveHitsausKarryVaraukset(map) {
+    writeHitsausKarryVaraukset(map);
+    void syncKokoonpanijatToFirestore();
+}
+
+function isHitsausWorkerId(userId) {
+    return getHitsausWorkers().some((worker) => worker.id === String(userId));
+}
+
+function hitsausKarryHolder(jobNumber, cart) {
+    const cartKey = String(cart || '').trim();
+    if (!cartKey) return null;
+    const map = getHitsausKarryVaraukset();
+    const green = getGreenJobs();
+    const holderId = Object.keys(map).find((userId) => {
+        const row = map[userId];
+        return row
+            && String(row.jobNumber) === String(jobNumber)
+            && row.cart === cartKey
+            && String(green[userId] || '') === String(jobNumber);
+    });
+    if (!holderId) return null;
+    const worker = getHitsausWorkers().find((item) => item.id === holderId);
+    return { id: holderId, name: worker ? worker.name : '' };
+}
+
+function openHitsausCarts(jobNumber) {
+    const sahattu = readJsonMap('checkedSahattu');
+    const hitsattu = readJsonMap('checkedHitsattu');
+    const karryt = readJsonMap('sahaKarryt');
+    const prefix = String(jobNumber) + '-';
+    const carts = new Set();
+    Object.keys(karryt).forEach((key) => {
+        if (!key.startsWith(prefix)) return;
+        const cart = String(karryt[key] || '').trim();
+        if (!cart || !sahattu[key] || hitsattu[key]) return;
+        carts.add(cart);
+    });
+    return [...carts].sort((a, b) => a.localeCompare(b, 'fi', { numeric: true, sensitivity: 'base' }));
+}
+
+function takenOpenHitsausCarts(map, jobNumber, exceptUserId) {
+    const open = new Set(openHitsausCarts(jobNumber));
+    const taken = new Set();
+    Object.keys(map).forEach((userId) => {
+        if (String(userId) === String(exceptUserId)) return;
+        const row = map[userId];
+        if (!row || String(row.jobNumber) !== String(jobNumber)) return;
+        if (String(getGreenJobs()[userId] || '') !== String(jobNumber)) return;
+        if (open.has(row.cart)) taken.add(row.cart);
+    });
+    return taken;
+}
+
+function freeHitsausCarts(jobNumber, exceptUserId) {
+    const taken = takenOpenHitsausCarts(getHitsausKarryVaraukset(), jobNumber, exceptUserId);
+    return openHitsausCarts(jobNumber).filter((cart) => !taken.has(cart));
+}
+
+function claimHitsausKarry(userId, jobNumber) {
+    if (!isHitsausWorkerId(userId)) return false;
+    const map = getHitsausKarryVaraukset();
+    const open = openHitsausCarts(jobNumber);
+    const current = map[userId];
+    if (current && String(current.jobNumber) === String(jobNumber) && open.includes(current.cart)) return false;
+    const taken = takenOpenHitsausCarts(map, jobNumber, userId);
+    const next = open.find((cart) => !taken.has(cart));
+    if (!next) {
+        if (!map[userId]) return false;
+        delete map[userId];
+        writeHitsausKarryVaraukset(map);
+        return true;
+    }
+    map[userId] = { jobNumber: String(jobNumber), cart: next };
+    writeHitsausKarryVaraukset(map);
+    return true;
+}
+
+function releaseHitsausKarry(userId) {
+    const map = getHitsausKarryVaraukset();
+    if (!Object.prototype.hasOwnProperty.call(map, userId)) return false;
+    delete map[userId];
+    writeHitsausKarryVaraukset(map);
+    return true;
+}
+
+function refreshHitsausKarryAfterWeld(jobNumber) {
+    const map = getHitsausKarryVaraukset();
+    const green = getGreenJobs();
+    const open = openHitsausCarts(jobNumber);
+    const openSet = new Set(open);
+    const finished = [];
+    let changed = false;
+    Object.keys(map).forEach((userId) => {
+        const row = map[userId];
+        if (!row || String(row.jobNumber) !== String(jobNumber)) return;
+        const stillGreen = String(green[userId] || '') === String(jobNumber);
+        if (!stillGreen) {
+            delete map[userId];
+            changed = true;
+            return;
+        }
+        if (!openSet.has(row.cart)) {
+            finished.push(userId);
+            delete map[userId];
+            changed = true;
+        }
+    });
+    const taken = new Set();
+    Object.keys(map).forEach((userId) => {
+        const row = map[userId];
+        if (row && String(row.jobNumber) === String(jobNumber) && openSet.has(row.cart)) taken.add(row.cart);
+    });
+    finished.forEach((userId) => {
+        if (String(green[userId] || '') !== String(jobNumber)) return;
+        const next = open.find((cart) => !taken.has(cart));
+        if (!next) return;
+        taken.add(next);
+        map[userId] = { jobNumber: String(jobNumber), cart: next };
+        changed = true;
+    });
+    if (!changed) return;
+    saveHitsausKarryVaraukset(map);
+}
+
 function normalizeKokoonpanijatState(data) {
     const users = Array.isArray(data?.users)
         ? data.users
@@ -11414,7 +11577,8 @@ function normalizeKokoonpanijatState(data) {
         const ts = Number(rawMarked[jobNumber]);
         if (Number.isFinite(ts)) greenMarkedAt[String(jobNumber)] = ts;
     });
-    return { users, assignments, greenJobs, greenMarkedAt, deletedIds: normalizeDeletedKokoonpanijaIds(data?.deletedIds) };
+    const karryVaraukset = normalizeHitsausKarryVaraukset(data?.karryVaraukset);
+    return { users, assignments, greenJobs, greenMarkedAt, karryVaraukset, deletedIds: normalizeDeletedKokoonpanijaIds(data?.deletedIds) };
 }
 
 function buildKokoonpanijatPayload() {
@@ -11423,6 +11587,7 @@ function buildKokoonpanijatPayload() {
         assignments: getJobTekijatAll(),
         greenJobs: getGreenJobs(),
         greenMarkedAt: getGreenMarkedAtAll(),
+        karryVaraukset: getHitsausKarryVaraukset(),
         deletedIds: deletedKokoonpanijaIdList()
     };
 }
@@ -11444,8 +11609,13 @@ function stableStringifyKokoonpanijat(state) {
     Object.keys(normalized.greenMarkedAt).sort().forEach((jobNumber) => {
         greenMarkedAt[jobNumber] = normalized.greenMarkedAt[jobNumber];
     });
+    const karryVaraukset = {};
+    Object.keys(normalized.karryVaraukset || {}).sort().forEach((userId) => {
+        const row = normalized.karryVaraukset[userId];
+        karryVaraukset[userId] = { jobNumber: row.jobNumber, cart: row.cart };
+    });
     const deletedIds = [...new Set(normalized.deletedIds)].sort();
-    return JSON.stringify({ users, assignments, greenJobs, greenMarkedAt, deletedIds });
+    return JSON.stringify({ users, assignments, greenJobs, greenMarkedAt, karryVaraukset, deletedIds });
 }
 
 function kokoonpanijatStateEqual(a, b) {
@@ -11458,6 +11628,7 @@ function applyKokoonpanijatPayloadToLocalStorage(data) {
     localStorage.setItem('jobTekijat', JSON.stringify(normalized.assignments));
     localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(normalized.greenJobs));
     localStorage.setItem('kokoonpanijaGreenMarkedAt', JSON.stringify(normalized.greenMarkedAt));
+    localStorage.setItem('hitsausKarryVaraukset', JSON.stringify(normalized.karryVaraukset || {}));
 }
 
 async function syncKokoonpanijatToFirestore() {
@@ -11531,7 +11702,10 @@ function clearTekijaGreenJob(userId) {
     const oldJob = String(green[userId]);
     delete green[userId];
     if (oldJob && !jobHasGreenTekijaFrom(green, oldJob)) removeGreenMarkedAt(oldJob);
-    saveGreenJobs(green);
+    localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
+    releaseHitsausKarry(userId);
+    if (pendingKarryPick && String(pendingKarryPick.userId) === String(userId)) pendingKarryPick = null;
+    void syncKokoonpanijatToFirestore();
 }
 
 function remapGreenJobs(fromJob, toJob) {
@@ -11542,14 +11716,23 @@ function remapGreenJobs(fromJob, toJob) {
         green[userId] = String(toJob);
         changed = true;
     });
-    if (!changed) return;
     const marked = getGreenMarkedAtAll();
     if (String(fromJob) in marked) {
         marked[String(toJob)] = marked[String(fromJob)];
         delete marked[String(fromJob)];
         writeGreenMarkedAtAll(marked);
+        changed = true;
     }
-    saveGreenJobs(green);
+    const karryt = getHitsausKarryVaraukset();
+    Object.keys(karryt).forEach((userId) => {
+        if (String(karryt[userId].jobNumber) !== String(fromJob)) return;
+        karryt[userId] = { jobNumber: String(toJob), cart: karryt[userId].cart };
+        changed = true;
+    });
+    if (!changed) return;
+    localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
+    writeHitsausKarryVaraukset(karryt);
+    void syncKokoonpanijatToFirestore();
 }
 
 function clearGreenJobsForJob(jobNumber) {
@@ -11560,9 +11743,51 @@ function clearGreenJobsForJob(jobNumber) {
         delete green[userId];
         changed = true;
     });
+    if (changed) removeGreenMarkedAt(jobNumber);
+    const karryt = getHitsausKarryVaraukset();
+    Object.keys(karryt).forEach((userId) => {
+        if (String(karryt[userId].jobNumber) !== String(jobNumber)) return;
+        delete karryt[userId];
+        changed = true;
+    });
     if (!changed) return;
-    removeGreenMarkedAt(jobNumber);
-    saveGreenJobs(green);
+    localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
+    writeHitsausKarryVaraukset(karryt);
+    void syncKokoonpanijatToFirestore();
+}
+
+let pendingKarryPick = null;
+
+function beginHitsausKarryPick(userId, jobNumber) {
+    if (!isHitsausWorkerId(userId)) return;
+    const free = freeHitsausCarts(jobNumber, userId);
+    if (!free.length) {
+        if (pendingKarryPick && String(pendingKarryPick.userId) === String(userId)) pendingKarryPick = null;
+        showToast('Ei vapaata kärryä.', 'warning');
+        return;
+    }
+    pendingKarryPick = { userId: String(userId), jobNumber: String(jobNumber) };
+    showToast('Valitse kärry tuotelistasta.', 'info');
+}
+
+function chooseHitsausKarry(userId, jobNumber, cart) {
+    const cartKey = String(cart || '').trim();
+    if (!isHitsausWorkerId(userId) || !isTekijaGreenOnJob(userId, jobNumber)) {
+        showToast('Merkitse ensin nimi vihreäksi.', 'warning');
+        return;
+    }
+    if (!freeHitsausCarts(jobNumber, userId).includes(cartKey)) {
+        if (pendingKarryPick && String(pendingKarryPick.userId) === String(userId)) pendingKarryPick = null;
+        showToast('Kärry ei ole enää vapaa.', 'warning');
+        loadMittatView();
+        return;
+    }
+    const map = getHitsausKarryVaraukset();
+    map[String(userId)] = { jobNumber: String(jobNumber), cart: cartKey };
+    writeHitsausKarryVaraukset(map);
+    if (pendingKarryPick && String(pendingKarryPick.userId) === String(userId)) pendingKarryPick = null;
+    void syncKokoonpanijatToFirestore();
+    loadMittatView();
 }
 
 function toggleTekijaGreenJob(userId, jobNumber) {
@@ -11572,12 +11797,18 @@ function toggleTekijaGreenJob(userId, jobNumber) {
     if (prevJob === thisJob) {
         delete green[userId];
         if (!jobHasGreenTekijaFrom(green, thisJob)) removeGreenMarkedAt(thisJob);
+        localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
+        releaseHitsausKarry(userId);
+        if (pendingKarryPick && String(pendingKarryPick.userId) === String(userId)) pendingKarryPick = null;
     } else {
         green[userId] = thisJob;
         touchGreenMarkedAt(thisJob);
         if (prevJob && !jobHasGreenTekijaFrom(green, prevJob)) removeGreenMarkedAt(prevJob);
+        localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
+        releaseHitsausKarry(userId);
+        beginHitsausKarryPick(userId, thisJob);
     }
-    saveGreenJobs(green);
+    void syncKokoonpanijatToFirestore();
     loadMittatView();
 }
 
@@ -11950,6 +12181,12 @@ function clearPackingListMode() {
     selectedPackingItems = {};
 }
 
+function clearKarryMode() {
+    isKarryMode = false;
+    selectedKarryJobNumber = null;
+    selectedKarryItems = {};
+}
+
 function clearSahauslistaMode() {
     isLasilistaPdfMode = false;
     selectedLasilistaPdfJobNumber = null;
@@ -12312,6 +12549,8 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         ? ctx.osasto
         : (ctx.hitsausOsastoView ? 'hitsaus' : 'listotus');
     const hitsausOsastoView = osasto === 'hitsaus';
+    const checkedSahattuAll = readJsonMap('checkedSahattu');
+    const sahaKarrytAll = readJsonMap('sahaKarryt');
     const checkedHitsattuAll = ctx.checkedHitsattuAll;
     const katselu = !!ctx.katselu;
     const liveSortedByJob = ctx.liveSortedByJob;
@@ -12347,6 +12586,13 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             ? applyFrozenMitatItemOrder(visibleItemNames, mitatFrozenItemOrder.names, liveSortedNames)
             : liveSortedNames;
         visibleItemNames.splice(0, visibleItemNames.length, ...orderedNames);
+        const karryOnly = String(ctx.karryCart || '').trim();
+        if (karryOnly) {
+            const onCart = visibleItemNames.filter((itemName) =>
+                String(sahaKarrytAll[`${jobNumber}-${itemName}`] || '').trim() === karryOnly
+            );
+            visibleItemNames.splice(0, visibleItemNames.length, ...onCart);
+        }
         const totalCount = itemNames.length;
         const doneCount = itemNames.filter((itemName) => doneMitat[`${jobNumber}-${itemName}`]).length;
 
@@ -12437,6 +12683,14 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             if (isSelectedJob) {
                 html += `<button class="btn btn-sm btn-warning" onclick="event.stopPropagation(); downloadPackingList('${sanitizeForAttribute(jobNumber)}')">Lataa pakkausluettelo</button>`;
             }
+        } else if (!katselu && isKarryMode) {
+            const isSelectedJob = selectedKarryJobNumber === jobNumber;
+            const selectClass = isSelectedJob ? 'btn-success' : 'btn-outline-primary';
+            const selectText = isSelectedJob ? 'Valittu' : 'Valitse';
+            html += `<button class="btn btn-sm ${selectClass}" onclick="event.stopPropagation(); selectKarryJob('${sanitizeForAttribute(jobNumber)}')">${selectText}</button>`;
+            if (isSelectedJob) {
+                html += `<button class="btn btn-sm btn-warning" onclick="event.stopPropagation(); commitKarry('${sanitizeForAttribute(jobNumber)}')">Vie kärryyn</button>`;
+            }
         } else if (!katselu && isLasilistaPdfMode) {
             const isSelectedJob = selectedLasilistaPdfJobNumber === jobNumber;
             const selectClass = isSelectedJob ? 'btn-success' : 'btn-outline-primary';
@@ -12492,8 +12746,15 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         const jobSahauslistaBtnText = isSahauslistaSelectedForJob ? '✅ Sahauslista-tila päällä' : 'Tee Sahauslista';
         const hidePackingActions = osasto !== 'listotus';
         const hideSahauslistaActions = osasto === 'saha' || osasto === 'maalaamo';
-        if (!katselu && (!hidePackingActions || !hideSahauslistaActions)) {
+        const showKarryActions = osasto === 'saha';
+        const isKarrySelectedForJob = isKarryMode && selectedKarryJobNumber === jobNumber;
+        const jobKarryBtnClass = isKarrySelectedForJob ? 'btn btn-success' : 'btn btn-primary';
+        const jobKarryBtnText = isKarrySelectedForJob ? '✅ Kärry-tila päällä' : 'Valitse kärry';
+        if (!katselu && (!hidePackingActions || !hideSahauslistaActions || showKarryActions)) {
             html += `<div class="mitat-job-quick-actions d-flex flex-wrap gap-2">`;
+            if (showKarryActions) {
+                html += `<button class="${jobKarryBtnClass}" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startKarryForJob('${sanitizeForAttribute(jobNumber)}')">${jobKarryBtnText}</button>`;
+            }
             if (!hidePackingActions) {
                 html += `<button class="${jobPackingBtnClass}" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startPackingListForJob('${sanitizeForAttribute(jobNumber)}')">${jobPackingBtnText}</button>`;
             }
@@ -12517,9 +12778,38 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             html += `<p class="text-muted small mb-0 px-2 py-2">${emptyMsg}</p>`;
         }
 
-        const itemGroups = getMitatItemBlockGroups(jobNumber, visibleItemNames, jobBlockList, itemBlocksAll);
+        const showKarryGroups = osasto === 'saha' || osasto === 'hitsaus';
+        const itemGroups = showKarryGroups
+            ? getMitatItemKarryGroups(jobNumber, visibleItemNames, sahaKarrytAll)
+            : getMitatItemBlockGroups(jobNumber, visibleItemNames, jobBlockList, itemBlocksAll);
+        const karryPick = osasto === 'hitsaus'
+            && pendingKarryPick
+            && String(pendingKarryPick.jobNumber) === String(jobNumber)
+            ? pendingKarryPick
+            : null;
+        const freePickCarts = karryPick ? new Set(freeHitsausCarts(jobNumber, karryPick.userId)) : null;
+        if (karryPick) {
+            html += `<p class="mitat-karry-pick-note">Valitse kärry tuotelistasta.</p>`;
+        }
         itemGroups.forEach((group) => {
-            const showBlockHeader = hasJobBlocks && group.name;
+            const showKarryHeader = showKarryGroups && !!group.name;
+            const showBlockHeader = !showKarryGroups && hasJobBlocks && group.name;
+            if (showKarryHeader) {
+                const karryCountLabel = group.items.length === 1 ? 'tuote' : 'tuotetta';
+                const holder = osasto === 'hitsaus' ? hitsausKarryHolder(jobNumber, group.cart) : null;
+                const karryLabel = holder && holder.name ? `${group.name} (${holder.name})` : group.name;
+                const otherHolder = !!(holder && selectedKokoonpanijaId && String(holder.id) !== String(selectedKokoonpanijaId));
+                const karryGroupClass = otherHolder ? 'mitat-karry-group mitat-karry-group--muu' : 'mitat-karry-group';
+                const canPick = !!(karryPick && group.cart && !holder && freePickCarts.has(String(group.cart)));
+                const karryNameHtml = canPick
+                    ? `<button type="button" class="mitat-karry-pick-btn" onclick="event.stopPropagation(); chooseHitsausKarry('${sanitizeForAttribute(karryPick.userId)}', '${safeJobAttr}', '${sanitizeForAttribute(group.cart)}')">${escapeHtmlText(karryLabel)}</button>`
+                    : `<span class="mitat-karry-name">${escapeHtmlText(karryLabel)}</span>`;
+                html += `<div class="${karryGroupClass}">`;
+                html += `<div class="mitat-karry-header">`;
+                html += karryNameHtml;
+                html += `<span class="mitat-karry-count">${group.items.length} ${karryCountLabel}</span>`;
+                html += `</div>`;
+            }
             if (showBlockHeader) {
                 const blockShipLabel = group.shipDate ? formatShipDateLabel(group.shipDate) : '';
                 html += `<div class="mitat-block-group">`;
@@ -12727,6 +13017,19 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                 html += `${doneChecked ? '✓' : ''}`;
                 html += `</div>`;
             }
+            if (!katselu && isKarryMode && selectedKarryJobNumber === jobNumber) {
+                const karryKey = `${jobNumber}||${itemName}`;
+                const karrySelected = !!selectedKarryItems[karryKey];
+                const sahattuNow = !!checkedSahattuAll[checkKey];
+                const alreadyInKarry = !!sahaKarrytAll[checkKey];
+                const karryBlocked = !sahattuNow || alreadyInKarry;
+                const karryTitle = !sahattuNow ? 'Merkitse ensin sahatuksi' : (alreadyInKarry ? 'Tuote on jo kärryssä' : '');
+                const karryClass = karrySelected ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-primary';
+                const karryText = karrySelected ? 'Valittu' : 'Valitse';
+                const karryDisabled = karryBlocked ? ' disabled' : '';
+                const karryTitleAttr = karryTitle ? ` title="${karryTitle}"` : '';
+                html += `<button class="${karryClass}"${karryDisabled}${karryTitleAttr} onclick="event.stopPropagation(); toggleKarryItem('${sanitizeForAttribute(jobNumber)}', '${sanitizeForAttribute(itemName)}')">${karryText}</button>`;
+            }
             if (!katselu && isPackingListMode && selectedPackingJobNumber === jobNumber) {
                 const packingKey = `${jobNumber}||${itemName}`;
                 const packingChecked = !!selectedPackingItems[packingKey];
@@ -12772,6 +13075,9 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             }
             if (doneChecked && packedMitat[checkKey]) {
                 html += `<span class="mitat-packed-label">(Pakattu!)</span>`;
+            }
+            if (osasto === 'saha' && sahaKarrytAll[checkKey]) {
+                html += `<span class="mitat-packed-label">(Kärryssä!)</span>`;
             }
             html += `</div>`;
             html += `<div class="d-flex align-items-center gap-2">`;
@@ -12822,7 +13128,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             
             html += `</div>`;
             });
-            if (showBlockHeader) {
+            if (showKarryHeader || showBlockHeader) {
                 html += `</div>`;
             }
         });
@@ -12832,7 +13138,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
     return html;
 }
 
-function buildTuotantoketjuJobCardHtml(jobNumber, osasto) {
+function buildTuotantoketjuJobCardHtml(jobNumber, osasto, cart) {
     const key = String(jobNumber || '');
     let mittatData = {};
     try {
@@ -12867,7 +13173,8 @@ function buildTuotantoketjuJobCardHtml(jobNumber, osasto) {
         liveSortedByJob: new Map(),
         forceExpanded: true,
         ignorePackedSkip: true,
-        ignoreTekijaSkip: true
+        ignoreTekijaSkip: true,
+        karryCart: osasto === 'hitsaus' ? cart : ''
     });
 }
 
@@ -12880,6 +13187,10 @@ function loadMittatView() {
     applyTuotantoDisplayModeUi();
     const container = document.getElementById('mittatContainer');
     const openState = captureMitatOpenState();
+    if (pendingKarryPick && pendingKarryPick.jobNumber) {
+        const pickJobId = `job-${String(pendingKarryPick.jobNumber).replace(/[^a-zA-Z0-9]/g, '_')}`;
+        if (!openState.openJobs.includes(pickJobId)) openState.openJobs.push(pickJobId);
+    }
     const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
     const checkedMitat = JSON.parse(localStorage.getItem('checkedMitat') || '{}');
     const checkedKulmalistat = JSON.parse(localStorage.getItem('checkedKulmalistat') || '{}');
@@ -12905,7 +13216,9 @@ function loadMittatView() {
         && typeof Tuotantoketju.isHoldingOsasto === 'function'
         && Tuotantoketju.isHoldingOsasto());
     if (osasto !== 'listotus' && isPackingListMode && !chainHoldsOsasto) clearPackingListMode();
+    if (osasto !== 'saha' && isKarryMode && !chainHoldsOsasto) clearKarryMode();
     if ((osasto === 'saha' || osasto === 'maalaamo') && !chainHoldsOsasto) clearSahauslistaMode();
+    const toggleKarryBtn = document.getElementById('toggleKarryBtn');
     const togglePackingBtn = document.getElementById('togglePackingListBtn');
     const toggleSahauslistaBtn = document.getElementById('toggleSahauslistaBtn');
     const toggleLasilistaPdfBtn = document.getElementById('toggleLasilistaPdfBtn');
@@ -12915,6 +13228,12 @@ function loadMittatView() {
     const tuotantoBackupBtn = document.getElementById('tuotantoBackupBtn');
     if (tuotantoBackupBtn) {
         tuotantoBackupBtn.style.display = isAdmin ? '' : 'none';
+    }
+    if (toggleKarryBtn) {
+        toggleKarryBtn.style.display = osasto === 'saha' ? '' : 'none';
+        toggleKarryBtn.classList.toggle('btn-primary', !isKarryMode);
+        toggleKarryBtn.classList.toggle('btn-success', isKarryMode);
+        toggleKarryBtn.textContent = isKarryMode ? '✅ Kärry-tila päällä' : 'Valitse kärry';
     }
     if (togglePackingBtn) {
         togglePackingBtn.style.display = osasto === 'listotus' ? '' : 'none';
@@ -14009,7 +14328,7 @@ async function renamePaketitItem(jobNumber, itemName, btn) {
 
         const oldKey = `${jobNumber}-${itemName}`;
         const newKey = `${jobNumber}-${trimmedName}`;
-        ['checkedMitat', 'checkedKulmalistat', 'checkedPaneelit', 'checkedSahattu', 'checkedHitsattu', 'checkedMaalattu', 'doneMitat', 'packedMitat', 'packedPackageNumbers', 'hiddenMitatItems'].forEach((storeKey) => {
+        ['checkedMitat', 'checkedKulmalistat', 'checkedPaneelit', 'checkedSahattu', 'checkedHitsattu', 'checkedMaalattu', 'doneMitat', 'packedMitat', 'packedPackageNumbers', 'sahaKarryt', 'hiddenMitatItems'].forEach((storeKey) => {
             const obj = JSON.parse(localStorage.getItem(storeKey) || '{}');
             if (oldKey in obj) {
                 obj[newKey] = obj[oldKey];
@@ -14187,6 +14506,9 @@ let currentNoteJobNumber = null;
 let currentNoteItemName = null;
 let currentNoteButtonElement = null;
 let isPackingListMode = false;
+let isKarryMode = false;
+let selectedKarryJobNumber = null;
+let selectedKarryItems = {};
 let selectedPackingJobNumber = null;
 let selectedPackingItems = {};
 let isLasilistaPdfMode = false;
@@ -15052,6 +15374,27 @@ function getMitatItemBlockGroups(jobNumber, visibleItemNames, jobBlockList, item
     return sortBlockGroupsByShipDate(groups);
 }
 
+function getMitatItemKarryGroups(jobNumber, itemNames, karryt) {
+    const buckets = new Map();
+    (itemNames || []).forEach((itemName) => {
+        const cart = String((karryt && karryt[`${jobNumber}-${itemName}`]) || '').trim();
+        if (!buckets.has(cart)) buckets.set(cart, []);
+        buckets.get(cart).push(itemName);
+    });
+    const carts = [...buckets.keys()]
+        .filter((cart) => cart)
+        .sort((a, b) => a.localeCompare(b, 'fi', { numeric: true, sensitivity: 'base' }));
+    const groups = carts.map((cart) => ({
+        name: `Kärry ${cart}`,
+        cart: cart,
+        items: buckets.get(cart)
+    }));
+    if (buckets.has('')) {
+        groups.push({ name: 'Ei kärryssä', cart: '', items: buckets.get('') });
+    }
+    return groups;
+}
+
 function sortBlockGroupsByShipDate(groups) {
     const dated = [];
     const undated = [];
@@ -15369,6 +15712,107 @@ function confirmJobBlocksPick(blockId) {
     showToast('Tuotteet liitetty lohkoon.', 'success');
 }
 
+function toggleKarryMode() {
+    isKarryMode = !isKarryMode;
+    if (isKarryMode) {
+        clearPackingListMode();
+        clearSahauslistaMode();
+        clearBlockAssignMode();
+        selectedKarryJobNumber = null;
+        selectedKarryItems = {};
+    } else {
+        selectedKarryJobNumber = null;
+        selectedKarryItems = {};
+    }
+    loadMittatView();
+}
+
+function startKarryForJob(jobNumber) {
+    const already = isKarryMode && selectedKarryJobNumber === jobNumber;
+    if (already) {
+        clearKarryMode();
+    } else {
+        clearPackingListMode();
+        clearSahauslistaMode();
+        clearBlockAssignMode();
+        isKarryMode = true;
+        selectedKarryJobNumber = jobNumber;
+        selectedKarryItems = {};
+    }
+    loadMittatView();
+}
+
+function selectKarryJob(jobNumber) {
+    if (!isKarryMode) return;
+    if (selectedKarryJobNumber === jobNumber) {
+        selectedKarryJobNumber = null;
+        selectedKarryItems = {};
+    } else {
+        selectedKarryJobNumber = jobNumber;
+        selectedKarryItems = {};
+    }
+    loadMittatView();
+}
+
+function toggleKarryItem(jobNumber, itemName) {
+    if (!isKarryMode || selectedKarryJobNumber !== jobNumber) return;
+    const checkKey = `${jobNumber}-${itemName}`;
+    if (!readJsonMap('checkedSahattu')[checkKey]) {
+        showToast('Merkitse tuote ensin sahatuksi.', 'warning');
+        return;
+    }
+    if (readJsonMap('sahaKarryt')[checkKey]) {
+        showToast('Tuote on jo kärryssä.', 'warning');
+        return;
+    }
+    const itemKey = `${jobNumber}||${itemName}`;
+    selectedKarryItems[itemKey] = !selectedKarryItems[itemKey];
+    if (!selectedKarryItems[itemKey]) delete selectedKarryItems[itemKey];
+    loadMittatView();
+}
+
+function commitKarry(jobNumber) {
+    if (!isKarryMode || selectedKarryJobNumber !== jobNumber) {
+        showToast('Valitse ensin työnumero.', 'warning');
+        return;
+    }
+    const selectedItemNames = Object.keys(selectedKarryItems)
+        .filter((key) => key.startsWith(`${jobNumber}||`) && selectedKarryItems[key])
+        .map((key) => key.split('||')[1]);
+    if (selectedItemNames.length === 0) {
+        showToast('Valitse vähintään yksi tuote kärryyn.', 'warning');
+        return;
+    }
+    const input = window.prompt('Anna kärryn numero:');
+    if (input === null) {
+        showToast('Kärryyn vienti peruttu.', 'info');
+        return;
+    }
+    const number = input.trim();
+    if (!number) {
+        showToast('Anna kärryn numero.', 'warning');
+        return;
+    }
+    const karryt = readJsonMap('sahaKarryt');
+    const sahattu = readJsonMap('checkedSahattu');
+    let saved = 0;
+    selectedItemNames.forEach((itemName) => {
+        const checkKey = `${jobNumber}-${itemName}`;
+        if (!sahattu[checkKey] || karryt[checkKey]) return;
+        karryt[checkKey] = number;
+        saved += 1;
+    });
+    if (!saved) {
+        showToast('Valitse sahattuja tuotteita, jotka eivät ole vielä kärryssä.', 'warning');
+        return;
+    }
+    localStorage.setItem('sahaKarryt', JSON.stringify(karryt));
+    dualWriteMitatState(jobNumber);
+    clearKarryMode();
+    loadMittatView();
+    showToast(`Tuotteet viety kärryyn ${number}.`, 'success');
+}
+
 function startPackingListForJob(jobNumber) {
     const isAlreadySelected = isPackingListMode && selectedPackingJobNumber === jobNumber;
     if (isAlreadySelected) {
@@ -15377,6 +15821,7 @@ function startPackingListForJob(jobNumber) {
         selectedPackingItems = {};
     } else {
         isPackingListMode = true;
+        clearKarryMode();
         isLasilistaPdfMode = false;
         selectedLasilistaPdfJobNumber = null;
         selectedLasilistaPdfItems = {};
@@ -15421,6 +15866,7 @@ function togglePackingListMode() {
     isPackingListMode = !isPackingListMode;
 
     if (isPackingListMode) {
+        clearKarryMode();
         isLasilistaPdfMode = false;
         selectedLasilistaPdfJobNumber = null;
         selectedLasilistaPdfItems = {};
@@ -16469,7 +16915,7 @@ function renameMitatItem(jobNumber, itemName, btn) {
 
     const oldKey = `${jobNumber}-${itemName}`;
     const newKey = `${jobNumber}-${trimmedName}`;
-    ['checkedMitat', 'checkedKulmalistat', 'checkedPaneelit', 'checkedSahattu', 'checkedHitsattu', 'checkedMaalattu', 'doneMitat', 'packedMitat', 'packedPackageNumbers', 'hiddenMitatItems', 'itemBlocks'].forEach(storeKey => {
+    ['checkedMitat', 'checkedKulmalistat', 'checkedPaneelit', 'checkedSahattu', 'checkedHitsattu', 'checkedMaalattu', 'doneMitat', 'packedMitat', 'packedPackageNumbers', 'sahaKarryt', 'hiddenMitatItems', 'itemBlocks'].forEach(storeKey => {
         const obj = JSON.parse(localStorage.getItem(storeKey) || '{}');
         if (oldKey in obj) {
             obj[newKey] = obj[oldKey];
@@ -16532,7 +16978,7 @@ async function renameMitatJob(jobNumber, btn) {
     delete mittatData[jobNumber];
     localStorage.setItem('mittatData', JSON.stringify(mittatData));
 
-    ['checkedMitat', 'checkedKulmalistat', 'checkedPaneelit', 'checkedSahattu', 'checkedHitsattu', 'checkedMaalattu', 'doneMitat', 'packedMitat', 'packedPackageNumbers', 'hiddenMitatItems', 'itemBlocks'].forEach((storeKey) => {
+    ['checkedMitat', 'checkedKulmalistat', 'checkedPaneelit', 'checkedSahattu', 'checkedHitsattu', 'checkedMaalattu', 'doneMitat', 'packedMitat', 'packedPackageNumbers', 'sahaKarryt', 'hiddenMitatItems', 'itemBlocks'].forEach((storeKey) => {
         const obj = JSON.parse(localStorage.getItem(storeKey) || '{}');
         let changed = false;
         itemNames.forEach((itemName) => {
@@ -17724,10 +18170,18 @@ function toggleKoeDepartmentCheck(checkKey, stage, sourceEl) {
         map[checkKey] = true;
         localStorage.setItem(KOE_STAGE_STORES[stage], JSON.stringify(map));
         dualWriteMitatState(jobNumber);
+        if (stage === 'hitsattu') refreshHitsausKarryAfterWeld(jobNumber);
         finishKoeCheckpointUi(stageEl, jobNumber, itemName, matchedBefore);
         return;
     }
 
+    if (stage === 'sahattu') {
+        const karryt = readJsonMap('sahaKarryt');
+        if (Object.prototype.hasOwnProperty.call(karryt, checkKey)) {
+            delete karryt[checkKey];
+            localStorage.setItem('sahaKarryt', JSON.stringify(karryt));
+        }
+    }
     const start = KOE_CHAIN_IDS.indexOf(stage);
     KOE_CHAIN_IDS.slice(start).forEach((id) => {
         if (id === 'tehty') return;
@@ -17950,6 +18404,7 @@ function deleteJobMitat(jobNumber) {
     const doneMitat = JSON.parse(localStorage.getItem('doneMitat') || '{}');
     const packedMitat = JSON.parse(localStorage.getItem('packedMitat') || '{}');
     const packedPackageNumbers = JSON.parse(localStorage.getItem('packedPackageNumbers') || '{}');
+    const sahaKarryt = JSON.parse(localStorage.getItem('sahaKarryt') || '{}');
     const hiddenMitatItems = JSON.parse(localStorage.getItem('hiddenMitatItems') || '{}');
     const itemBlocks = JSON.parse(localStorage.getItem('itemBlocks') || '{}');
     const jobBlocks = JSON.parse(localStorage.getItem('jobBlocks') || '{}');
@@ -17967,6 +18422,7 @@ function deleteJobMitat(jobNumber) {
         delete doneMitat[checkKey];
         delete packedMitat[checkKey];
         delete packedPackageNumbers[checkKey];
+        delete sahaKarryt[checkKey];
         delete hiddenMitatItems[checkKey];
         delete itemBlocks[checkKey];
         delete mittatNotes[`item-${jobNumber}-${itemName}`];
@@ -17997,6 +18453,7 @@ function deleteJobMitat(jobNumber) {
     localStorage.setItem('doneMitat', JSON.stringify(doneMitat));
     localStorage.setItem('packedMitat', JSON.stringify(packedMitat));
     localStorage.setItem('packedPackageNumbers', JSON.stringify(packedPackageNumbers));
+    localStorage.setItem('sahaKarryt', JSON.stringify(sahaKarryt));
     localStorage.setItem('hiddenMitatItems', JSON.stringify(hiddenMitatItems));
     localStorage.setItem('itemBlocks', JSON.stringify(itemBlocks));
     localStorage.setItem('jobBlocks', JSON.stringify(jobBlocks));
@@ -18142,6 +18599,12 @@ function deleteMitta(jobNumber, itemName) {
         if (Object.prototype.hasOwnProperty.call(packedPackageNumbers, checkKey)) {
             delete packedPackageNumbers[checkKey];
             localStorage.setItem('packedPackageNumbers', JSON.stringify(packedPackageNumbers));
+        }
+
+        const sahaKarryt = JSON.parse(localStorage.getItem('sahaKarryt') || '{}');
+        if (Object.prototype.hasOwnProperty.call(sahaKarryt, checkKey)) {
+            delete sahaKarryt[checkKey];
+            localStorage.setItem('sahaKarryt', JSON.stringify(sahaKarryt));
         }
 
         const hiddenMitatItems = JSON.parse(localStorage.getItem('hiddenMitatItems') || '{}');

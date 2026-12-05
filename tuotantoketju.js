@@ -9,6 +9,7 @@
     let dialogEl = null;
     let openJobNumber = null;
     let openOsasto = 'listotus';
+    let openCart = '';
     let fullscreen = false;
     let heldOsasto = null;
     let holdingOsasto = false;
@@ -61,7 +62,8 @@
             if (!b.ship) return -1;
             return a.ship < b.ship ? -1 : 1;
         }
-        return a.jobNumber.localeCompare(b.jobNumber, 'fi', { numeric: true });
+        return a.jobNumber.localeCompare(b.jobNumber, 'fi', { numeric: true })
+            || String(a.cart || '').localeCompare(String(b.cart || ''), 'fi', { numeric: true });
     }
 
     function byName(a, b) {
@@ -73,7 +75,7 @@
         if (flags.tehty) return 'tehty';
         if (flags.maalattu) return 'listotus';
         if (flags.hitsattu) return 'maalaus';
-        if (flags.sahattu) return 'hitsaus';
+        if (flags.sahattu && flags.karry) return 'hitsaus';
         return 'saha';
     }
 
@@ -82,14 +84,44 @@
         return people.filter((person) => isTekijaGreenOnJob(person.id, jobNumber));
     }
 
-    function chipRecord(base, names) {
-        return {
+    function chipRecord(base, names, cart) {
+        const record = {
             jobNumber: base.jobNumber,
             week: base.week,
             ship: base.ship,
             count: names.length,
             names: names.slice()
         };
+        if (cart) record.cart = String(cart);
+        return record;
+    }
+
+    function placeHitsausCarts(jobNumber, names, karryt, base, queues, lanes) {
+        if (!names.length) return;
+        const byCart = new Map();
+        names.forEach((name) => {
+            const cart = String(karryt[jobNumber + '-' + name] || '').trim();
+            if (!cart) return;
+            if (!byCart.has(cart)) byCart.set(cart, []);
+            byCart.get(cart).push(name);
+        });
+        const reserved = typeof getHitsausKarryVaraukset === 'function' ? getHitsausKarryVaraukset() : {};
+        const holderByCart = new Map();
+        Object.keys(reserved).forEach((userId) => {
+            const row = reserved[userId];
+            if (!row || String(row.jobNumber) !== String(jobNumber)) return;
+            if (typeof isTekijaGreenOnJob !== 'function' || !isTekijaGreenOnJob(userId, jobNumber)) return;
+            if (!byCart.has(row.cart) || holderByCart.has(row.cart)) return;
+            holderByCart.set(row.cart, userId);
+        });
+        [...byCart.keys()]
+            .sort((a, b) => a.localeCompare(b, 'fi', { numeric: true, sensitivity: 'base' }))
+            .forEach((cart) => {
+                const record = chipRecord(base, byCart.get(cart), cart);
+                const holder = holderByCart.get(cart);
+                if (holder && !lanes.has(holder)) lanes.set(holder, record);
+                else queues.hitsaus.push(record);
+            });
     }
 
     function buildModel() {
@@ -100,6 +132,7 @@
         const maalattu = readMap('checkedMaalattu');
         const done = readMap('doneMitat');
         const packed = readMap('packedMitat');
+        const karryt = readMap('sahaKarryt');
         const sheet = readMap('yleistaulukko');
         const jobShipDates = readMap('jobShipDates');
         const jobBlocks = readMap('jobBlocks');
@@ -138,6 +171,7 @@
                 const key = jobNumber + '-' + name;
                 grouped[stageOf({
                     sahattu: !!sahattu[key],
+                    karry: !!karryt[key],
                     hitsattu: !!hitsattu[key],
                     maalattu: !!maalattu[key],
                     tehty: !!done[key],
@@ -167,7 +201,7 @@
             }
 
             if (grouped.saha.length) queues.saha.push(chipRecord(base, grouped.saha));
-            place('hitsaus', hitsausPeople, hitsausLanes);
+            placeHitsausCarts(String(jobNumber), grouped.hitsaus, karryt, base, queues, hitsausLanes);
             if (grouped.maalaus.length) queues.maalaus.push(chipRecord(base, grouped.maalaus));
             place('listotus', listotusPeople, listotusLanes);
             if (grouped.tehty.length) queues.tehty.push(chipRecord(base, grouped.tehty));
@@ -195,7 +229,7 @@
         node.setAttribute('aria-haspopup', 'dialog');
         node.appendChild(element('span', 'tk-job', item.jobNumber));
         node.appendChild(element('span', 'tk-count', String(item.count)));
-        node.addEventListener('click', () => openJob(item.jobNumber, osasto));
+        node.addEventListener('click', () => openJob(item.jobNumber, osasto, item.cart || ''));
         return node;
     }
 
@@ -290,7 +324,7 @@
         return header;
     }
 
-    function jobCard(jobNumber) {
+    function jobCard(jobNumber, cart) {
         const items = readMap('mittatData')[jobNumber];
         const names = items && typeof items === 'object' ? Object.keys(items) : [];
         const hidden = readMap('hiddenMitatItems');
@@ -301,16 +335,25 @@
         const itemBlocks = readMap('itemBlocks');
         const blockList = readMap('jobBlocks')[jobNumber];
         const blocks = Array.isArray(blockList) ? blockList : [];
+        const cartKey = cart ? String(cart).trim() : '';
         const visible = names
             .filter((name) => !hidden[jobNumber + '-' + name])
             .sort((a, b) => a.localeCompare(b, 'fi', { numeric: true, sensitivity: 'base' }));
-        const ordered = typeof sortMitatItemsByProductionState === 'function'
+        let ordered = typeof sortMitatItemsByProductionState === 'function'
             ? sortMitatItemsByProductionState(jobNumber, visible, packed, done, checked)
             : visible;
-        const groups = typeof getMitatItemBlockGroups === 'function'
-            ? getMitatItemBlockGroups(jobNumber, ordered, blocks, itemBlocks)
-            : [{ id: null, name: null, shipDate: '', items: ordered }];
-        const doneCount = names.filter((name) => done[jobNumber + '-' + name]).length;
+        if (cartKey) {
+            const karryt = readMap('sahaKarryt');
+            ordered = ordered.filter((name) => String(karryt[jobNumber + '-' + name] || '').trim() === cartKey);
+        }
+        const useKarry = !!cartKey && typeof getMitatItemKarryGroups === 'function';
+        const groups = useKarry
+            ? getMitatItemKarryGroups(jobNumber, ordered, readMap('sahaKarryt'))
+            : (typeof getMitatItemBlockGroups === 'function'
+                ? getMitatItemBlockGroups(jobNumber, ordered, blocks, itemBlocks)
+                : [{ id: null, name: null, shipDate: '', items: ordered }]);
+        const progressNames = cartKey ? ordered : names;
+        const doneCount = progressNames.filter((name) => done[jobNumber + '-' + name]).length;
 
         const card = element('div', 'mitat-job-section');
         const header = element('div', 'mitat-job-header');
@@ -326,7 +369,7 @@
         row.append(
             heading,
             noteButton('job', jobNumber, '', !!(jobNote && String(jobNote).trim())),
-            progressRing(doneCount, names.length)
+            progressRing(doneCount, progressNames.length)
         );
         header.appendChild(row);
         const list = element('div', 'mitat-job-items');
@@ -334,6 +377,19 @@
             list.appendChild(element('p', 'tk-dialog-empty', 'Työllä ei ole tuotteita.'));
         } else {
             groups.forEach((group) => {
+                if (useKarry) {
+                    const host = element('div', 'mitat-karry-group');
+                    const karryHeader = element('div', 'mitat-karry-header');
+                    const countLabel = (group.items || []).length === 1 ? ' tuote' : ' tuotetta';
+                    karryHeader.append(
+                        element('span', 'mitat-karry-name', group.name),
+                        element('span', 'mitat-karry-count', (group.items || []).length + countLabel)
+                    );
+                    host.appendChild(karryHeader);
+                    (group.items || []).forEach((name) => host.appendChild(itemRow(jobNumber, name, items[name], notes, done, packed)));
+                    list.appendChild(host);
+                    return;
+                }
                 const showHeader = !!group.name;
                 const host = showHeader ? element('div', 'mitat-block-group') : list;
                 if (showHeader) host.appendChild(blockHeader(jobNumber, group, names, itemBlocks, done, blocks));
@@ -385,12 +441,12 @@
         const top = body.scrollTop;
         dialogEl.classList.toggle('is-fullscreen', fullscreen);
         if (fullscreen && typeof buildTuotantoketjuJobCardHtml === 'function') {
-            const html = buildTuotantoketjuJobCardHtml(openJobNumber, openOsasto);
+            const html = buildTuotantoketjuJobCardHtml(openJobNumber, openOsasto, openCart);
             body.innerHTML = html || '<p class="tk-dialog-empty">Työllä ei ole tuotteita.</p>';
             const title = body.querySelector('.mitat-job-title');
             if (title) title.id = 'tkDialogTitle';
         } else {
-            body.replaceChildren(jobCard(openJobNumber));
+            body.replaceChildren(jobCard(openJobNumber, openCart));
         }
         body.scrollTop = top;
         const expand = dialogEl.querySelector('.tk-dialog-expand');
@@ -425,6 +481,7 @@
         });
         dialogEl.addEventListener('close', () => {
             openJobNumber = null;
+            openCart = '';
             fullscreen = false;
             dialogEl.classList.remove('is-fullscreen');
             releaseOsasto();
@@ -433,10 +490,11 @@
         return dialogEl;
     }
 
-    function openJob(jobNumber, osasto) {
+    function openJob(jobNumber, osasto, cart) {
         const dialog = ensureDialog();
         openJobNumber = String(jobNumber);
         openOsasto = osasto === 'hitsaus' ? 'hitsaus' : 'listotus';
+        openCart = openOsasto === 'hitsaus' && cart ? String(cart) : '';
         fullscreen = false;
         releaseOsasto();
         paintDialog();

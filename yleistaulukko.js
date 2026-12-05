@@ -180,6 +180,7 @@
         const done = readMap('doneMitat');
         const packed = readMap('packedMitat');
         const packageNumbers = readMap('packedPackageNumbers');
+        const karryt = readMap('sahaKarryt');
         const timestamps = readMap('packedTimestamps');
         const jobShipDates = readMap('jobShipDates');
         const jobBlocks = readMap('jobBlocks');
@@ -213,6 +214,13 @@
             const total = products.length;
             const doneCount = (match) => products.filter(match).length;
             const packedCount = doneCount((product) => product.packed);
+            const cartNumbers = [];
+            names.forEach((name) => {
+                const value = String(karryt[jobNumber + '-' + name] || '').trim();
+                if (!value || cartNumbers.includes(value)) return;
+                cartNumbers.push(value);
+            });
+            cartNumbers.sort((a, b) => a.localeCompare(b, 'fi', { numeric: true }));
             const hasUnits = products.some((product) => product.units != null);
             rows.push({
                 jobNumber: String(jobNumber),
@@ -235,6 +243,7 @@
                     pakattu: stageTone(packedCount, total)
                 },
                 packedLabel: packedCount === total ? latestPackedLabel(products) : '',
+                cartLabel: cartNumbers.join(', '),
                 products: products,
                 groups: blockGroups(jobNumber, names, products, jobBlocks, itemBlocks)
             });
@@ -558,7 +567,7 @@
 
         row.appendChild(textCell(job.total, 'yt-number'));
         row.appendChild(textCell(job.units == null ? '' : job.units, 'yt-number'));
-        row.appendChild(stageCell(job.stages.saha));
+        row.appendChild(stageCell(job.stages.saha, job.cartLabel));
         const hitsausPeople = typeof getHitsausTekijatForJob === 'function'
             ? getHitsausTekijatForJob(job.jobNumber).map((person) => ({
                 id: person.id,
