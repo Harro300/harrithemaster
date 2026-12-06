@@ -2469,6 +2469,7 @@ body.dark-mode .input-group .btn-outline-secondary:hover {
 
 .kokoonpanija-osasto {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-bottom: 12px;
 }
@@ -2478,7 +2479,7 @@ body.dark-mode .input-group .btn-outline-secondary:hover {
 }
 
 .kokoonpanija-osasto button {
-    flex: 1;
+    flex: 1 1 auto;
     border: 1px solid var(--border-color);
     background: transparent;
     color: inherit;

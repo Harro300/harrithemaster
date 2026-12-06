@@ -7953,6 +7953,10 @@ function ensureDepartmentQueueFilter() {
         return;
     }
     const osasto = selectedKokoonpanijaOsasto();
+    if (osasto === 'sahauslista') {
+        ketjuQueueFilter = null;
+        return;
+    }
     const meta = osastoQueueMeta(osasto);
     if (!ketjuQueueFilter) {
         ketjuQueueFilter = {
@@ -8006,7 +8010,7 @@ function openKetjuQueueList(jobNumbers, osasto, title, options) {
     localStorage.setItem('kokoonpanijaOsasto', next);
     selectedKokoonpanijaId = null;
     if (next !== 'listotus') clearPackingListMode();
-    if (next === 'saha' || next === 'maalaamo') clearSahauslistaMode();
+    if (next === 'saha' || next === 'hitsaus' || next === 'maalaamo') clearSahauslistaMode();
     renderKokoonpanijaOsastoSwitch();
     setTuotantoNakyma('lista', { keepKetjuQueue: true });
 }
@@ -12230,7 +12234,7 @@ function jobHasSelectedTekija(jobNumber) {
 function selectedKokoonpanijaOsasto() {
     if (!isKuormaShownInProduction()) return 'listotus';
     const value = localStorage.getItem('kokoonpanijaOsasto');
-    if (value === 'saha' || value === 'hitsaus' || value === 'maalaamo') return value;
+    if (value === 'saha' || value === 'hitsaus' || value === 'maalaamo' || value === 'sahauslista') return value;
     return 'listotus';
 }
 
@@ -12254,6 +12258,10 @@ function clearSahauslistaMode() {
     isLasilistaPdfMode = false;
     selectedLasilistaPdfJobNumber = null;
     selectedLasilistaPdfItems = {};
+    clearKulmaAndPaneeliPdfMode();
+}
+
+function clearKulmaAndPaneeliPdfMode() {
     isKulmalistaPdfMode = false;
     selectedKulmalistaPdfJobNumber = null;
     selectedKulmalistaPdfItems = {};
@@ -12263,11 +12271,11 @@ function clearSahauslistaMode() {
 }
 
 function setKokoonpanijaOsasto(value) {
-    const next = value === 'saha' || value === 'hitsaus' || value === 'maalaamo' ? value : 'listotus';
+    const next = value === 'saha' || value === 'hitsaus' || value === 'maalaamo' || value === 'sahauslista' ? value : 'listotus';
     localStorage.setItem('kokoonpanijaOsasto', next);
     selectedKokoonpanijaId = null;
     if (next !== 'listotus') clearPackingListMode();
-    if (next === 'saha' || next === 'maalaamo') clearSahauslistaMode();
+    if (next === 'saha' || next === 'hitsaus' || next === 'maalaamo') clearSahauslistaMode();
     renderKokoonpanijatModalList();
     loadMittatView();
 }
@@ -12598,6 +12606,13 @@ function applyFrozenMitatItemOrder(visibleNames, frozenNames, liveSorted) {
 
 function jobOsastoProgress(jobNumber, itemNames, osasto, maps) {
     const names = itemNames || [];
+    if (osasto === 'sahauslista') {
+        const job = (maps && maps.job) || {};
+        const checked = (maps && maps.lasilistat) || {};
+        const withLists = names.filter((itemName) => itemHasLasilistat(job[itemName]));
+        const count = withLists.filter((itemName) => checked[`${jobNumber}-${itemName}`]).length;
+        return { count: count, total: withLists.length, label: 'lasilistat' };
+    }
     const label = osasto === 'saha' ? 'sahattu'
         : (osasto === 'hitsaus' ? 'hitsattu'
             : (osasto === 'maalaamo' ? 'maalattu' : 'tehty'));
@@ -12621,10 +12636,11 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
     const jobBlocksAll = ctx.jobBlocksAll;
     const jobShipDatesAll = ctx.jobShipDatesAll;
     const itemBlocksAll = ctx.itemBlocksAll;
-    const osasto = ctx.osasto === 'saha' || ctx.osasto === 'hitsaus' || ctx.osasto === 'maalaamo' || ctx.osasto === 'listotus'
+    const osasto = ctx.osasto === 'saha' || ctx.osasto === 'hitsaus' || ctx.osasto === 'maalaamo' || ctx.osasto === 'listotus' || ctx.osasto === 'sahauslista'
         ? ctx.osasto
         : (ctx.hitsausOsastoView ? 'hitsaus' : 'listotus');
     const hitsausOsastoView = osasto === 'hitsaus';
+    const koeListotus = osasto === 'listotus' && isKuormaShownInProduction();
     const checkedSahattuAll = readJsonMap('checkedSahattu');
     const sahaKarrytAll = readJsonMap('sahaKarryt');
     const checkedHitsattuAll = ctx.checkedHitsattuAll;
@@ -12681,7 +12697,9 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             sahattu: checkedSahattuAll,
             hitsattu: checkedHitsattuAll,
             maalattu: osasto === 'maalaamo' ? readJsonMap('checkedMaalattu') : null,
-            tehty: doneMitat
+            tehty: doneMitat,
+            job: mittatData[jobNumber],
+            lasilistat: checkedMitat
         });
         const totalCount = progress.total;
         const doneCount = progress.count;
@@ -12781,7 +12799,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             if (isSelectedJob) {
                 html += `<button class="btn btn-sm btn-warning" onclick="event.stopPropagation(); commitKarry('${sanitizeForAttribute(jobNumber)}')">Vie kärryyn</button>`;
             }
-        } else if (!katselu && isLasilistaPdfMode) {
+        } else if (!katselu && !koeListotus && isLasilistaPdfMode) {
             const isSelectedJob = selectedLasilistaPdfJobNumber === jobNumber;
             const selectClass = isSelectedJob ? 'btn-success' : 'btn-outline-primary';
             const selectText = isSelectedJob ? 'Valittu' : 'Valitse';
@@ -12789,7 +12807,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             if (isSelectedJob) {
                 html += `<button class="btn btn-sm btn-warning" onclick="event.stopPropagation(); downloadLasilistaSummaryPdf('${sanitizeForAttribute(jobNumber)}')">Lataa Lasilistat PDF</button>`;
             }
-        } else if (!katselu && isKulmalistaPdfMode) {
+        } else if (!katselu && !koeListotus && isKulmalistaPdfMode) {
             const isSelectedJob = selectedKulmalistaPdfJobNumber === jobNumber;
             const selectClass = isSelectedJob ? 'btn-success' : 'btn-outline-primary';
             const selectText = isSelectedJob ? 'Valittu' : 'Valitse';
@@ -12797,7 +12815,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             if (isSelectedJob) {
                 html += `<button class="btn btn-sm btn-warning" onclick="event.stopPropagation(); downloadKulmalistaSummaryPdf('${sanitizeForAttribute(jobNumber)}')">Lataa Kulmalistat PDF</button>`;
             }
-        } else if (!katselu && isPaneeliPdfMode) {
+        } else if (!katselu && !koeListotus && isPaneeliPdfMode) {
             const isSelectedJob = selectedPaneeliPdfJobNumber === jobNumber;
             const selectClass = isSelectedJob ? 'btn-success' : 'btn-outline-primary';
             const selectText = isSelectedJob ? 'Valittu' : 'Valitse';
@@ -12835,18 +12853,23 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         const jobSahauslistaBtnClass = isSahauslistaSelectedForJob ? 'btn btn-success' : 'btn btn-info';
         const jobSahauslistaBtnText = isSahauslistaSelectedForJob ? '✅ Sahauslista-tila päällä' : 'Tee Sahauslista';
         const hidePackingActions = osasto !== 'listotus';
-        const hideSahauslistaActions = osasto === 'saha' || osasto === 'maalaamo';
+        const hideSahauslistaActions = osasto === 'saha' || osasto === 'hitsaus' || osasto === 'maalaamo' || osasto === 'sahauslista' || koeListotus;
+        const showSahauslistaOsastoActions = osasto === 'sahauslista';
         const showKarryActions = osasto === 'saha';
         const isKarrySelectedForJob = isKarryMode && selectedKarryJobNumber === jobNumber;
         const jobKarryBtnClass = isKarrySelectedForJob ? 'btn btn-success' : 'btn btn-primary';
         const jobKarryBtnText = isKarrySelectedForJob ? '✅ Kärry-tila päällä' : 'Valitse kärry';
-        if (!katselu && (!hidePackingActions || !hideSahauslistaActions || showKarryActions)) {
+        if (!katselu && (!hidePackingActions || !hideSahauslistaActions || showKarryActions || showSahauslistaOsastoActions)) {
             html += `<div class="mitat-job-quick-actions d-flex flex-wrap gap-2">`;
             if (showKarryActions) {
                 html += `<button class="${jobKarryBtnClass}" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startKarryForJob('${sanitizeForAttribute(jobNumber)}')">${jobKarryBtnText}</button>`;
             }
             if (!hidePackingActions) {
                 html += `<button class="${jobPackingBtnClass}" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startPackingListForJob('${sanitizeForAttribute(jobNumber)}')">${jobPackingBtnText}</button>`;
+            }
+            if (showSahauslistaOsastoActions) {
+                const sahauslistaOsastoText = isLasilistaSelectedForJob ? '✅ Sahauslista-tila päällä' : 'Tee sahauslista';
+                html += `<button class="${jobLasilistaBtnClass}" style="font-size: 0.75rem; padding: 5px 10px;" onclick="event.stopPropagation(); startLasilistaPdfForJob('${sanitizeForAttribute(jobNumber)}')">${sahauslistaOsastoText}</button>`;
             }
             if (!hideSahauslistaActions) {
                 html += `<div class="dropdown">`;
@@ -13147,7 +13170,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                 const titleAttr = doneChecked ? '' : ' title="Merkitse ensin tehdyksi"';
                 html += `<button class="${btnClass}"${disabledAttr}${titleAttr} onclick="event.stopPropagation(); togglePackingItem('${sanitizeForAttribute(jobNumber)}', '${sanitizeForAttribute(itemName)}')">${btnText}</button>`;
             }
-            if (hasLasilistat && !katselu && isLasilistaPdfMode && selectedLasilistaPdfJobNumber === jobNumber) {
+            if (hasLasilistat && !katselu && !koeListotus && isLasilistaPdfMode && selectedLasilistaPdfJobNumber === jobNumber) {
                 const pdfKey = `${jobNumber}||${itemName}`;
                 const pdfChecked = !!selectedLasilistaPdfItems[pdfKey];
                 const btnClass = pdfChecked ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-primary';
@@ -13156,7 +13179,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                 const titleAttr = isChecked ? ' title="Lasilistat jo merkitty"' : '';
                 html += `<button class="${btnClass}"${disabledAttr}${titleAttr} onclick="event.stopPropagation(); toggleLasilistaPdfItem('${sanitizeForAttribute(jobNumber)}', '${sanitizeForAttribute(itemName)}')">${btnText}</button>`;
             }
-            if (hasKulmalistat && !katselu && isKulmalistaPdfMode && selectedKulmalistaPdfJobNumber === jobNumber) {
+            if (hasKulmalistat && !katselu && !koeListotus && isKulmalistaPdfMode && selectedKulmalistaPdfJobNumber === jobNumber) {
                 const pdfKey = `${jobNumber}||${itemName}`;
                 const pdfChecked = !!selectedKulmalistaPdfItems[pdfKey];
                 const btnClass = pdfChecked ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-primary';
@@ -13165,7 +13188,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                 const titleAttr = isKulmalistatChecked ? ' title="Kulmalistat jo merkitty"' : '';
                 html += `<button class="${btnClass}"${disabledAttr}${titleAttr} onclick="event.stopPropagation(); toggleKulmalistaPdfItem('${sanitizeForAttribute(jobNumber)}', '${sanitizeForAttribute(itemName)}')">${btnText}</button>`;
             }
-            if (hasPaneelit && !katselu && isPaneeliPdfMode && selectedPaneeliPdfJobNumber === jobNumber) {
+            if (hasPaneelit && !katselu && !koeListotus && isPaneeliPdfMode && selectedPaneeliPdfJobNumber === jobNumber) {
                 const pdfKey = `${jobNumber}||${itemName}`;
                 const pdfChecked = !!selectedPaneeliPdfItems[pdfKey];
                 const btnClass = pdfChecked ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-primary';
@@ -13325,10 +13348,13 @@ function loadMittatView() {
         && Tuotantoketju.isHoldingOsasto());
     if (osasto !== 'listotus' && isPackingListMode && !chainHoldsOsasto) clearPackingListMode();
     if (osasto !== 'saha' && isKarryMode && !chainHoldsOsasto) clearKarryMode();
-    if ((osasto === 'saha' || osasto === 'maalaamo') && !chainHoldsOsasto) clearSahauslistaMode();
+    if ((osasto === 'saha' || osasto === 'hitsaus' || osasto === 'maalaamo') && !chainHoldsOsasto) clearSahauslistaMode();
+    if (osasto === 'sahauslista' && !chainHoldsOsasto) clearKulmaAndPaneeliPdfMode();
+    if (osasto === 'listotus' && isKuormaShownInProduction() && !chainHoldsOsasto) clearSahauslistaMode();
     const toggleKarryBtn = document.getElementById('toggleKarryBtn');
     const togglePackingBtn = document.getElementById('togglePackingListBtn');
     const toggleSahauslistaBtn = document.getElementById('toggleSahauslistaBtn');
+    const toggleSahauslistaOsastoBtn = document.getElementById('toggleSahauslistaOsastoBtn');
     const toggleLasilistaPdfBtn = document.getElementById('toggleLasilistaPdfBtn');
     const toggleKulmalistaPdfBtn = document.getElementById('toggleKulmalistaPdfBtn');
     const togglePaneeliPdfBtn = document.getElementById('togglePaneeliPdfBtn');
@@ -13351,10 +13377,16 @@ function loadMittatView() {
     }
     const isSahauslistaMode = isLasilistaPdfMode || isKulmalistaPdfMode || isPaneeliPdfMode;
     if (toggleSahauslistaBtn) {
-        toggleSahauslistaBtn.style.display = (osasto === 'saha' || osasto === 'maalaamo') ? 'none' : '';
+        toggleSahauslistaBtn.style.display = (osasto === 'listotus' && !isKuormaShownInProduction()) ? '' : 'none';
         toggleSahauslistaBtn.classList.toggle('btn-info', !isSahauslistaMode);
         toggleSahauslistaBtn.classList.toggle('btn-success', isSahauslistaMode);
         toggleSahauslistaBtn.textContent = isSahauslistaMode ? '✅ Sahauslista-tila päällä' : 'Tee Sahauslista';
+    }
+    if (toggleSahauslistaOsastoBtn) {
+        toggleSahauslistaOsastoBtn.style.display = osasto === 'sahauslista' ? '' : 'none';
+        toggleSahauslistaOsastoBtn.classList.toggle('btn-info', !isLasilistaPdfMode);
+        toggleSahauslistaOsastoBtn.classList.toggle('btn-success', isLasilistaPdfMode);
+        toggleSahauslistaOsastoBtn.textContent = isLasilistaPdfMode ? '✅ Sahauslista-tila päällä' : 'Tee sahauslista';
     }
     if (toggleLasilistaPdfBtn) {
         toggleLasilistaPdfBtn.classList.toggle('btn-info', !isLasilistaPdfMode);
@@ -13380,7 +13412,12 @@ function loadMittatView() {
     renderKokoonpanijatBar();
     applyTuotantoContentViewUi();
     if (isTuotantoketjuView && container) container.innerHTML = '';
-    if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) return;
+    if (isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) {
+        if (isTuotantoketjuView && window.Tuotantoketju && typeof Tuotantoketju.refresh === 'function') {
+            Tuotantoketju.refresh();
+        }
+        return;
+    }
 
     if (ketjuQueueFilter && ketjuQueueFilter.stage && window.Tuotantoketju && typeof Tuotantoketju.queueJobIds === 'function') {
         ketjuQueueFilter.ids = Tuotantoketju.queueJobIds(ketjuQueueFilter.stage);
@@ -18153,7 +18190,21 @@ function renderDepartmentItemCheckpoints(ctx, osasto) {
     if (osasto === 'saha') return renderFixedOsastoCheckpoints(ctx, ['sahattu']);
     if (osasto === 'hitsaus') return renderHitsausItemCheckpoints(ctx);
     if (osasto === 'maalaamo') return renderFixedOsastoCheckpoints(ctx, ['sahattu', 'hitsattu', 'maalattu']);
+    if (osasto === 'sahauslista') return renderLasilistatOnlyCheckpoints(ctx);
     return renderKoeItemCheckpoints(ctx);
+}
+
+function renderLasilistatOnlyCheckpoints(ctx) {
+    if (!ctx.hasLasilistat) return '';
+    const aria = escapeHtmlText(`Lasilistat tehty ${ctx.itemName}`);
+    const mark = ctx.isChecked ? '✓' : '';
+    const safeKey = sanitizeForAttribute(ctx.checkKey);
+    if (ctx.katselu) {
+        const boxClass = ctx.isChecked ? 'preset-checkbox checked' : 'preset-checkbox';
+        return `<span class="mitat-mini-label">lasilistat</span><div class="${boxClass} mitat-checkpoint-readonly" role="img" aria-label="${aria}">${mark}</div>`;
+    }
+    const boxClass = ctx.isChecked ? 'preset-checkbox checked' : 'preset-checkbox';
+    return `<span class="mitat-mini-label">lasilistat</span><div class="${boxClass}" role="checkbox" tabindex="0" aria-checked="${ctx.isChecked}" aria-label="${aria}" onclick="event.stopPropagation(); toggleMittatCheck('${safeKey}', this)">${mark}</div>`;
 }
 
 function renderKoeItemCheckpoints(ctx) {
@@ -18366,6 +18417,7 @@ function toggleMittatCheck(checkKey, checkboxElement) {
         checkboxElement.setAttribute('aria-checked', String(isChecked));
     }
     if (matchedBefore !== null && koeFilterWouldChange(jobNumber, itemName, matchedBefore)) loadMittatView();
+    else if (selectedKokoonpanijaOsasto() === 'sahauslista') loadMittatView();
 }
 
 function toggleKulmalistatCheck(checkKey, checkboxElement) {

@@ -10,6 +10,7 @@
     let openJobNumber = null;
     let openOsasto = 'listotus';
     let openCart = '';
+    let openFromLane = false;
     let fullscreen = false;
     let heldOsasto = null;
     let holdingOsasto = false;
@@ -219,7 +220,7 @@
         };
     }
 
-    function jobNode(item, className, osasto) {
+    function jobNode(item, className, osasto, fromLane) {
         const node = document.createElement('button');
         node.type = 'button';
         node.className = className;
@@ -229,7 +230,7 @@
         node.setAttribute('aria-haspopup', 'dialog');
         node.appendChild(element('span', 'tk-job', item.jobNumber));
         node.appendChild(element('span', 'tk-count', String(item.count)));
-        node.addEventListener('click', () => openJob(item.jobNumber, osasto, item.cart || ''));
+        node.addEventListener('click', () => openJob(item.jobNumber, osasto, item.cart || '', !!fromLane));
         return node;
     }
 
@@ -278,7 +279,7 @@
         while (holder.firstChild) parent.appendChild(holder.firstChild);
     }
 
-    function itemRow(jobNumber, itemName, item, notes, done, packed) {
+    function itemRow(jobNumber, itemName, item, notes, done, packed, checkpointOsasto) {
         const key = jobNumber + '-' + itemName;
         const section = element('div', 'mitat-item-section');
         const header = element('div', 'mitat-item-header');
@@ -295,7 +296,16 @@
         leadRow.append(title, noteButton('item', jobNumber, itemName, !!(notes[noteKey] && String(notes[noteKey]).trim())));
         lead.append(sizer, leadRow);
         const stage = element('div', 'koe-item-stage');
-        appendBars(stage, jobNumber, itemName);
+        const showChecks = checkpointOsasto
+            && typeof isKuormaKoeJob === 'function'
+            && isKuormaKoeJob(jobNumber)
+            && typeof buildKoeCheckpointCtx === 'function'
+            && typeof renderDepartmentItemCheckpoints === 'function';
+        if (showChecks) {
+            stage.innerHTML = renderDepartmentItemCheckpoints(buildKoeCheckpointCtx(jobNumber, itemName), checkpointOsasto);
+        } else {
+            appendBars(stage, jobNumber, itemName);
+        }
         if (done[key] && packed[key]) stage.appendChild(element('span', 'mitat-packed-label', '(Pakattu!)'));
         line.append(lead, stage);
         main.appendChild(line);
@@ -324,7 +334,7 @@
         return header;
     }
 
-    function jobCard(jobNumber, cart) {
+    function jobCard(jobNumber, cart, checkpointOsasto) {
         const items = readMap('mittatData')[jobNumber];
         const names = items && typeof items === 'object' ? Object.keys(items) : [];
         const hidden = readMap('hiddenMitatItems');
@@ -386,14 +396,14 @@
                         element('span', 'mitat-karry-count', (group.items || []).length + countLabel)
                     );
                     host.appendChild(karryHeader);
-                    (group.items || []).forEach((name) => host.appendChild(itemRow(jobNumber, name, items[name], notes, done, packed)));
+                    (group.items || []).forEach((name) => host.appendChild(itemRow(jobNumber, name, items[name], notes, done, packed, checkpointOsasto)));
                     list.appendChild(host);
                     return;
                 }
                 const showHeader = !!group.name;
                 const host = showHeader ? element('div', 'mitat-block-group') : list;
                 if (showHeader) host.appendChild(blockHeader(jobNumber, group, names, itemBlocks, done, blocks));
-                (group.items || []).forEach((name) => host.appendChild(itemRow(jobNumber, name, items[name], notes, done, packed)));
+                (group.items || []).forEach((name) => host.appendChild(itemRow(jobNumber, name, items[name], notes, done, packed, checkpointOsasto)));
                 if (showHeader) list.appendChild(host);
             });
         }
@@ -430,7 +440,7 @@
 
     function setFullscreen(on) {
         fullscreen = !!on;
-        if (fullscreen) holdOsasto(openOsasto);
+        if (fullscreen || openFromLane) holdOsasto(openOsasto);
         else releaseOsasto();
         paintDialog();
     }
@@ -446,7 +456,7 @@
             const title = body.querySelector('.mitat-job-title');
             if (title) title.id = 'tkDialogTitle';
         } else {
-            body.replaceChildren(jobCard(openJobNumber, openCart));
+            body.replaceChildren(jobCard(openJobNumber, openCart, openFromLane ? openOsasto : ''));
         }
         body.scrollTop = top;
         const expand = dialogEl.querySelector('.tk-dialog-expand');
@@ -482,6 +492,7 @@
         dialogEl.addEventListener('close', () => {
             openJobNumber = null;
             openCart = '';
+            openFromLane = false;
             fullscreen = false;
             dialogEl.classList.remove('is-fullscreen');
             releaseOsasto();
@@ -490,13 +501,15 @@
         return dialogEl;
     }
 
-    function openJob(jobNumber, osasto, cart) {
+    function openJob(jobNumber, osasto, cart, fromLane) {
         const dialog = ensureDialog();
         openJobNumber = String(jobNumber);
         openOsasto = osasto === 'hitsaus' ? 'hitsaus' : 'listotus';
         openCart = openOsasto === 'hitsaus' && cart ? String(cart) : '';
+        openFromLane = !!fromLane;
         fullscreen = false;
         releaseOsasto();
+        if (openFromLane) holdOsasto(openOsasto);
         paintDialog();
         if (!dialog.open) dialog.showModal();
     }
@@ -596,7 +609,7 @@
                 rail.setAttribute('aria-hidden', 'true');
                 if (job) {
                     rail.removeAttribute('aria-hidden');
-                    rail.appendChild(jobNode(job, 'tk-pill', osasto));
+                    rail.appendChild(jobNode(job, 'tk-pill', osasto, true));
                 }
                 row.append(name, rail);
                 list.appendChild(row);
