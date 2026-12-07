@@ -2488,7 +2488,8 @@ body.dark-mode .input-group .btn-outline-secondary:hover {
     font-size: 0.85rem;
 }
 
-.kokoonpanija-osasto button.is-selected {
+.kokoonpanija-osasto button.is-selected,
+.osasto-valikko .dropdown-menu button.is-selected {
     background: var(--text-primary);
     color: var(--bg-primary);
     border-color: var(--text-primary);
@@ -3123,6 +3124,35 @@ body.dark-mode .mitat-karry-group--muu {
 body.dark-mode .mitat-karry-group--muu .mitat-karry-name,
 body.dark-mode .mitat-karry-group--muu .mitat-karry-count {
     color: #f0b2aa;
+}
+
+.mitat-karry-group--varattu,
+body.dark-mode .mitat-karry-group--varattu {
+    border-left-color: #c9a227;
+    background: rgba(201, 162, 39, 0.14);
+}
+
+.mitat-karry-group--varattu .mitat-karry-name,
+.mitat-karry-group--varattu .mitat-karry-count {
+    color: #8a6a10;
+}
+
+body.dark-mode .mitat-karry-group--varattu .mitat-karry-name,
+body.dark-mode .mitat-karry-group--varattu .mitat-karry-count {
+    color: #f0d78a;
+}
+
+.mitat-karry-group--ei,
+body.dark-mode .mitat-karry-group--ei {
+    border-left-color: transparent;
+    background: none;
+}
+
+.mitat-karry-group--ei .mitat-karry-name,
+.mitat-karry-group--ei .mitat-karry-count,
+body.dark-mode .mitat-karry-group--ei .mitat-karry-name,
+body.dark-mode .mitat-karry-group--ei .mitat-karry-count {
+    color: inherit;
 }
 
 .mitat-block-group > .mitat-item-section:last-child {

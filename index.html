@@ -7,7 +7,7 @@
     <title>Gradus</title>
     <link rel="icon" type="image/svg+xml" href="gradus-icon.svg?v=20260609R2">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=20261206R1">
+    <link rel="stylesheet" href="styles.css?v=20261207R2">
 </head>
 <body>
     <a href="#calculatorScreen" class="skip-link">Siirry sisältöön</a>
@@ -620,7 +620,7 @@
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <h2 style="color: var(--accent-color); margin: 0; font-size: 1.3rem;">Tuotanto</h2>
                     <div class="d-flex gap-2 align-items-center flex-wrap justify-content-end">
-                    <button class="btn btn-outline-secondary" id="kokoonpanijatBtn" type="button" style="font-size: 0.75rem; padding: 5px 10px;" onclick="openKokoonpanijatModal()">Osasto</button>
+                    <button class="btn btn-outline-secondary" id="osastoValikkoHeader" type="button" style="font-size: 0.75rem; padding: 5px 10px;" onclick="openKokoonpanijatModal()">Osasto</button>
                     <div class="d-flex gap-2 align-items-center" id="tuotantoToolbarActions" style="display:none;">
                         <button class="btn btn-primary" id="toggleKarryBtn" style="font-size: 0.75rem; padding: 5px 10px; display:none;" onclick="toggleKarryMode()">Valitse kärry</button>
                         <button class="btn btn-primary" id="togglePackingListBtn" style="font-size: 0.75rem; padding: 5px 10px;" onclick="togglePackingListMode()">📦 Tee pakkausluettelo</button>
@@ -657,6 +657,16 @@
                 <div id="ketjuQueueFilterBar" class="ketju-queue-filter" hidden>
                     <span id="ketjuQueueFilterText"></span>
                     <span class="ketju-queue-filter-actions">
+                        <div class="dropdown osasto-valikko">
+                            <button type="button" class="btn btn-outline-secondary" id="kokoonpanijatBtnQueue" data-bs-toggle="dropdown" aria-expanded="false">Osasto</button>
+                            <ul class="dropdown-menu p-2">
+                                <li><button type="button" class="btn btn-outline-secondary w-100" data-osasto="saha" onclick="setKokoonpanijaOsasto('saha')">Saha</button></li>
+                                <li class="mt-1"><button type="button" class="btn btn-outline-secondary w-100" data-osasto="hitsaus" onclick="setKokoonpanijaOsasto('hitsaus')">Hitsaus</button></li>
+                                <li class="mt-1"><button type="button" class="btn btn-outline-secondary w-100" data-osasto="maalaamo" onclick="setKokoonpanijaOsasto('maalaamo')">Maalaamo</button></li>
+                                <li class="mt-1"><button type="button" class="btn btn-outline-secondary w-100" data-osasto="listotus" onclick="setKokoonpanijaOsasto('listotus')">Listotus</button></li>
+                                <li class="mt-1"><button type="button" class="btn btn-outline-secondary w-100" data-osasto="sahauslista" onclick="setKokoonpanijaOsasto('sahauslista')">Sahauslista</button></li>
+                            </ul>
+                        </div>
                         <button type="button" class="btn btn-outline-secondary" id="ketjuQueueFilterClear" onclick="clearKetjuQueueFilter()">Näytä kaikki työt</button>
                         <button type="button" class="btn btn-outline-secondary" id="ketjuQueueFilterBack" onclick="returnToTuotantoketju()">Takaisin</button>
                     </span>
@@ -1001,13 +1011,6 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Sulje"></button>
                 </div>
                 <div class="modal-body">
-                    <div id="kokoonpanijaOsasto" class="kokoonpanija-osasto" hidden>
-                        <button type="button" data-osasto="saha" onclick="setKokoonpanijaOsasto('saha')">Saha</button>
-                        <button type="button" data-osasto="hitsaus" onclick="setKokoonpanijaOsasto('hitsaus')">Hitsaus</button>
-                        <button type="button" data-osasto="maalaamo" onclick="setKokoonpanijaOsasto('maalaamo')">Maalaamo</button>
-                        <button type="button" data-osasto="listotus" onclick="setKokoonpanijaOsasto('listotus')">Listotus</button>
-                        <button type="button" data-osasto="sahauslista" onclick="setKokoonpanijaOsasto('sahauslista')">Sahauslista</button>
-                    </div>
                     <div id="kokoonpanijatList" class="kokoonpanijat-modal-list mb-3"></div>
                     <div class="input-group">
                         <input type="text" class="form-control" id="kokoonpanijaNameInput" maxlength="40" placeholder="Nimi" autocomplete="off" aria-label="Kokoonpanijan nimi" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmAddKokoonpanija();}">
@@ -4478,7 +4481,7 @@
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.0/tesseract.min.js"></script>
 
-    <script src="app.js?v=20261206R4"></script>
+    <script src="app.js?v=20261207R8"></script>
     <script src="kuorma-kapasiteetti.js?v=20261119R2"></script>
     <script src="yleistaulukko.js?v=20261205R1"></script>
     <script src="tuotantoketju.js?v=20261206R1"></script>

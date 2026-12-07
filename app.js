@@ -7938,11 +7938,12 @@ function osastoQueueMeta(osasto) {
     if (osasto === 'saha') return { stage: 'saha', title: 'Saha' };
     if (osasto === 'hitsaus') return { stage: 'hitsaus', title: 'Hitsaus' };
     if (osasto === 'maalaamo') return { stage: 'maalaus', title: 'Maalaus' };
+    if (osasto === 'sahauslista') return { stage: 'sahauslista', title: 'Sahauslista' };
     return { stage: 'listotus', title: 'Listotus' };
 }
 
 function queueStageOsasto(stage) {
-    if (stage === 'saha' || stage === 'hitsaus') return stage;
+    if (stage === 'saha' || stage === 'hitsaus' || stage === 'sahauslista') return stage;
     if (stage === 'maalaus') return 'maalaamo';
     return 'listotus';
 }
@@ -7953,10 +7954,6 @@ function ensureDepartmentQueueFilter() {
         return;
     }
     const osasto = selectedKokoonpanijaOsasto();
-    if (osasto === 'sahauslista') {
-        ketjuQueueFilter = null;
-        return;
-    }
     const meta = osastoQueueMeta(osasto);
     if (!ketjuQueueFilter) {
         ketjuQueueFilter = {
@@ -11168,7 +11165,7 @@ function applyTuotantoContentViewUi() {
         view.classList.toggle('mittat-nakyma-yleistaulukko', isYleistaulukkoView);
         view.classList.toggle('mittat-nakyma-tuotantoketju', isTuotantoketjuView);
     }
-    const kokoonpanijatBtn = document.getElementById('kokoonpanijatBtn');
+    const kokoonpanijatBtn = document.getElementById('osastoValikkoHeader');
     const toolbar = document.getElementById('tuotantoToolbarActions');
     const searchRow = document.getElementById('mitatSearchRow');
     const splitHost = document.getElementById('mitatSplitLayoutHost');
@@ -11178,7 +11175,8 @@ function applyTuotantoContentViewUi() {
     const kuorma = document.getElementById('kuormaKapasiteettiView');
     const yleistaulukko = document.getElementById('yleistaulukkoView');
     const tuotantoketju = document.getElementById('tuotantoketjuView');
-    if (kokoonpanijatBtn) kokoonpanijatBtn.style.display = overlay ? 'none' : '';
+    const koeQueueBar = isKuormaShownInProduction() && !overlay;
+    if (kokoonpanijatBtn) kokoonpanijatBtn.style.display = (overlay || koeQueueBar) ? 'none' : '';
     if (toolbar) toolbar.style.display = (overlay || isKatseluMode()) ? 'none' : '';
     if (searchRow) searchRow.style.display = overlay ? 'none' : '';
     if (splitHost) splitHost.style.display = overlay ? 'none' : '';
@@ -11705,9 +11703,8 @@ async function syncKokoonpanijatToFirestore() {
 
 function refreshKokoonpanijatOpenModals() {
     const modalEl = document.getElementById('kokoonpanijatModal');
-    if (modalEl && modalEl.classList.contains('show')) {
-        renderKokoonpanijatModalList();
-    }
+    if (modalEl && modalEl.classList.contains('show')) renderKokoonpanijatModalList();
+    else renderKokoonpanijaOsastoSwitch();
     const pickEl = document.getElementById('valitseTekijaModal');
     if (pickEl && pickEl.classList.contains('show')) {
         renderValitseTekijaList();
@@ -12280,22 +12277,39 @@ function setKokoonpanijaOsasto(value) {
     loadMittatView();
 }
 
+function osastoKapasiteettiKey(osasto) {
+    if (osasto === 'hitsaus') return 'hitsaus';
+    if (osasto === 'listotus') return 'kokoonpano';
+    return '';
+}
+
+function workerAbsentThisWeek(worker) {
+    const week = currentIsoWeekKey();
+    if (!week || !worker || !worker.absence) return false;
+    const mark = worker.absence[week];
+    return !!(mark && typeof mark === 'object');
+}
+
 function currentRosterPeople() {
-    const osasto = selectedKokoonpanijaOsasto();
-    if (osasto === 'hitsaus') return getHitsausWorkers();
-    if (osasto === 'listotus') return getKokoonpanijat();
-    return [];
+    if (!isKuormaShownInProduction()) return getKokoonpanijat().filter((user) => user.active);
+    const key = osastoKapasiteettiKey(selectedKokoonpanijaOsasto());
+    if (!key) return [];
+    let workers = readDepartmentWorkers(key);
+    if (key === 'kokoonpano') workers = omitPendingKokoonpanijaWorkers(workers);
+    return workers
+        .filter((worker) => worker && worker.id && String(worker.name || '').trim() && !workerAbsentThisWeek(worker))
+        .map((worker) => ({
+            id: String(worker.id),
+            name: String(worker.name).trim(),
+            active: true
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'fi'));
 }
 
 function renderKokoonpanijaOsastoSwitch() {
-    const host = document.getElementById('kokoonpanijaOsasto');
-    if (!host) return;
-    const show = isKuormaShownInProduction();
-    host.hidden = !show;
-    if (!show) return;
-    const current = selectedKokoonpanijaOsasto();
-    host.querySelectorAll('[data-osasto]').forEach((btn) => {
-        const on = btn.dataset.osasto === current;
+    const current = isKuormaShownInProduction() ? selectedKokoonpanijaOsasto() : '';
+    document.querySelectorAll('.osasto-valikko [data-osasto]').forEach((btn) => {
+        const on = !!current && btn.dataset.osasto === current;
         btn.classList.toggle('is-selected', on);
         btn.setAttribute('aria-pressed', String(on));
     });
@@ -12354,6 +12368,7 @@ function appendTekijaBadgesToSidebar(parent, jobNumber) {
 }
 
 function renderKokoonpanijatBar() {
+    renderKokoonpanijaOsastoSwitch();
     const chips = document.getElementById('kokoonpanijatActiveRow');
     if (!chips) return;
     if (isKatseluMode() || isTuotantoContentView || isLapivientiView || isMateriaaliVarastoView || isKuormaKapasiteettiView || isYleistaulukkoView || isTuotantoketjuView) {
@@ -12361,7 +12376,7 @@ function renderKokoonpanijatBar() {
         chips.hidden = true;
         return;
     }
-    const active = currentRosterPeople().filter((user) => user.active);
+    const active = currentRosterPeople();
     if (selectedKokoonpanijaId && !active.some((user) => user.id === selectedKokoonpanijaId)) {
         selectedKokoonpanijaId = null;
     }
@@ -12394,9 +12409,9 @@ function updateKokoonpanijaAddDisabled() {
 }
 
 function renderKokoonpanijatModalList() {
+    renderKokoonpanijaOsastoSwitch();
     const list = document.getElementById('kokoonpanijatList');
     if (!list) return;
-    renderKokoonpanijaOsastoSwitch();
     const osasto = selectedKokoonpanijaOsasto();
     const roster = osasto === 'hitsaus' || osasto === 'listotus';
     const nameInput = document.getElementById('kokoonpanijaNameInput');
@@ -12405,8 +12420,8 @@ function renderKokoonpanijatModalList() {
     if (addGroup) addGroup.hidden = !roster;
     if (help && help.classList.contains('form-text')) help.hidden = !roster;
     list.hidden = !roster;
-    const hitsaus = osasto === 'hitsaus';
-    const users = currentRosterPeople();
+    const hitsaus = false;
+    const users = getKokoonpanijat();
     list.innerHTML = '';
     if (!roster) return;
     if (users.length === 0) {
@@ -12929,8 +12944,11 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                 const karryCountLabel = group.items.length === 1 ? 'tuote' : 'tuotetta';
                 const holder = osasto === 'hitsaus' ? hitsausKarryHolder(jobNumber, group.cart) : null;
                 const karryLabel = holder && holder.name ? `${group.name} (${holder.name})` : group.name;
-                const otherHolder = !!(holder && selectedKokoonpanijaId && String(holder.id) !== String(selectedKokoonpanijaId));
-                const karryGroupClass = otherHolder ? 'mitat-karry-group mitat-karry-group--muu' : 'mitat-karry-group';
+                const viewerId = karryPick ? karryPick.userId : selectedKokoonpanijaId;
+                const otherHolder = !!(holder && (!viewerId || String(holder.id) !== String(viewerId)));
+                const karryGroupClass = !group.cart
+                    ? 'mitat-karry-group mitat-karry-group--ei'
+                    : (otherHolder ? 'mitat-karry-group mitat-karry-group--varattu' : 'mitat-karry-group');
                 const canPick = !!(karryPick && group.cart && !holder && freePickCarts.has(String(group.cart)));
                 const karryNameHtml = canPick
                     ? `<button type="button" class="mitat-karry-pick-btn" onclick="event.stopPropagation(); chooseHitsausKarry('${sanitizeForAttribute(karryPick.userId)}', '${safeJobAttr}', '${sanitizeForAttribute(group.cart)}')">${escapeHtmlText(karryLabel)}</button>`
