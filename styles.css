@@ -3082,10 +3082,47 @@ body.mitat-split-dragging {
 }
 
 .mitat-karry-pick-note {
-    margin: 0 0 6px;
-    font-size: 0.8rem;
-    font-weight: 650;
+    margin: 0 0 8px;
+    font-size: 1.25rem;
+    font-weight: 750;
     color: #1f6b38;
+}
+
+.mitat-karry-group--pick {
+    animation: mitatKarryPickBlink 1s infinite;
+}
+
+@keyframes mitatKarryPickBlink {
+    0%, 100% {
+        border-left-color: #2f8f4e;
+        background: rgba(47, 143, 78, 0.06);
+    }
+    50% {
+        border-left-color: #1a7f37;
+        background: rgba(47, 143, 78, 0.28);
+    }
+}
+
+body.dark-mode .mitat-karry-group--pick {
+    animation-name: mitatKarryPickBlinkDark;
+}
+
+@keyframes mitatKarryPickBlinkDark {
+    0%, 100% {
+        border-left-color: #3c9a56;
+        background: rgba(60, 154, 86, 0.12);
+    }
+    50% {
+        border-left-color: #8fd4a4;
+        background: rgba(60, 154, 86, 0.32);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mitat-karry-group--pick,
+    body.dark-mode .mitat-karry-group--pick {
+        animation: none;
+    }
 }
 
 body.dark-mode .mitat-karry-group {
@@ -6413,6 +6450,30 @@ button.kk-move-day {
     justify-content: space-evenly;
     gap: 10px;
     padding: 14px 0;
+}
+
+.tk-chip[draggable="true"],
+.tk-pill[draggable="true"] {
+    cursor: grab;
+}
+
+.tk-chip.is-dragging,
+.tk-pill.is-dragging {
+    opacity: 0.45;
+}
+
+.tk-queue--drop {
+    outline: 2px solid #2f8f4e;
+    outline-offset: 2px;
+    background: rgba(47, 143, 78, 0.08);
+    border-radius: 12px;
+}
+
+.tk-lane--drop {
+    outline: 2px solid #2f8f4e;
+    outline-offset: 2px;
+    background: rgba(47, 143, 78, 0.12);
+    border-radius: 8px;
 }
 
 .tk-lane {

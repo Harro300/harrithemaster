@@ -220,17 +220,48 @@
         };
     }
 
-    function jobNode(item, className, osasto, fromLane) {
+    let hitsausDrag = null;
+
+    function jobNode(item, className, osasto, fromLane, dragSource, fromUserId) {
         const node = document.createElement('button');
         node.type = 'button';
         node.className = className;
-        const label = item.jobNumber + ', ' + item.count + (item.count === 1 ? ' tuote' : ' tuotetta') + '. Näytä tuotteet';
+        const cartLabel = dragSource && !fromLane && item.cart ? ' (K' + String(item.cart) + ')' : '';
+        const label = item.jobNumber + cartLabel + ', ' + item.count + (item.count === 1 ? ' tuote' : ' tuotetta') + '. Näytä tuotteet';
         node.title = item.names.join(', ');
         node.setAttribute('aria-label', label);
         node.setAttribute('aria-haspopup', 'dialog');
-        node.appendChild(element('span', 'tk-job', item.jobNumber));
+        node.appendChild(element('span', 'tk-job', item.jobNumber + cartLabel));
         node.appendChild(element('span', 'tk-count', String(item.count)));
-        node.addEventListener('click', () => openJob(item.jobNumber, osasto, item.cart || '', !!fromLane));
+        let suppressClick = false;
+        if (dragSource && item.cart) {
+            node.draggable = true;
+            node.addEventListener('dragstart', (event) => {
+                hitsausDrag = {
+                    jobNumber: String(item.jobNumber),
+                    cart: String(item.cart),
+                    fromUserId: fromUserId ? String(fromUserId) : ''
+                };
+                suppressClick = true;
+                event.dataTransfer.setData('text/plain', String(item.jobNumber));
+                event.dataTransfer.effectAllowed = 'move';
+                node.classList.add('is-dragging');
+            });
+            node.addEventListener('dragend', () => {
+                hitsausDrag = null;
+                node.classList.remove('is-dragging');
+                document.querySelectorAll('.tk-lane--drop, .tk-queue--drop').forEach((row) => row.classList.remove('tk-lane--drop', 'tk-queue--drop'));
+                setTimeout(() => { suppressClick = false; }, 80);
+            });
+        }
+        node.addEventListener('click', (event) => {
+            if (suppressClick) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+            }
+            openJob(item.jobNumber, osasto, item.cart || '', !!fromLane);
+        });
         return node;
     }
 
@@ -390,12 +421,52 @@
                 if (useKarry) {
                     const host = element('div', 'mitat-karry-group');
                     const karryHeader = element('div', 'mitat-karry-header');
+                    const nameWrap = element('div', 'd-flex align-items-center gap-2');
+                    nameWrap.appendChild(element('span', 'mitat-karry-name', group.name));
                     const countLabel = (group.items || []).length === 1 ? ' tuote' : ' tuotetta';
+                    const canAssign = !openFromLane && cartKey && String(group.cart || '') === cartKey;
+                    let menu = null;
+                    if (canAssign) {
+                        const pick = document.createElement('button');
+                        pick.type = 'button';
+                        pick.className = 'btn btn-sm btn-outline-primary';
+                        pick.textContent = 'Valitse tekijä';
+                        menu = element('div', 'd-grid gap-1 px-2 pb-2');
+                        menu.hidden = true;
+                        pick.addEventListener('click', () => {
+                            if (!menu.hidden) {
+                                menu.hidden = true;
+                                return;
+                            }
+                            menu.replaceChildren();
+                            const workers = typeof getHitsausWorkers === 'function' ? getHitsausWorkers() : [];
+                            if (!workers.length) {
+                                if (typeof showToast === 'function') showToast('Ei hitsareita.', 'warning');
+                                return;
+                            }
+                            workers.forEach((person) => {
+                                const nameBtn = document.createElement('button');
+                                nameBtn.type = 'button';
+                                nameBtn.className = 'btn btn-sm btn-outline-secondary';
+                                nameBtn.textContent = person.name;
+                                nameBtn.addEventListener('click', () => {
+                                    if (typeof assignHitsausCartToWelder !== 'function') return;
+                                    if (!assignHitsausCartToWelder(person.id, jobNumber, cartKey)) return;
+                                    if (dialogEl) dialogEl.close();
+                                    render();
+                                });
+                                menu.appendChild(nameBtn);
+                            });
+                            menu.hidden = false;
+                        });
+                        nameWrap.appendChild(pick);
+                    }
                     karryHeader.append(
-                        element('span', 'mitat-karry-name', group.name),
+                        nameWrap,
                         element('span', 'mitat-karry-count', (group.items || []).length + countLabel)
                     );
                     host.appendChild(karryHeader);
+                    if (menu) host.appendChild(menu);
                     (group.items || []).forEach((name) => host.appendChild(itemRow(jobNumber, name, items[name], notes, done, packed, checkpointOsasto)));
                     list.appendChild(host);
                     return;
@@ -531,7 +602,8 @@
         row.appendChild(element('span', 'tk-total', String(total)));
         head.appendChild(row);
         const list = element('div', 'tk-queue-list');
-        items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip', osasto)));
+        const dragSource = stage === 'hitsaus';
+        items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip', osasto, false, dragSource)));
         if (!items.length) list.appendChild(element('p', 'tk-queue-empty', 'Tyhjä'));
         if (listOsasto || openPaketit) {
             section.classList.add('is-openable');
@@ -562,6 +634,27 @@
             });
         }
         section.append(head, list);
+        if (stage === 'hitsaus') {
+            section.addEventListener('dragover', (event) => {
+                if (!hitsausDrag || !hitsausDrag.fromUserId) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                section.classList.add('tk-queue--drop');
+            });
+            section.addEventListener('dragleave', (event) => {
+                if (event.relatedTarget && section.contains(event.relatedTarget)) return;
+                section.classList.remove('tk-queue--drop');
+            });
+            section.addEventListener('drop', (event) => {
+                const payload = hitsausDrag;
+                section.classList.remove('tk-queue--drop');
+                if (!payload || !payload.fromUserId) return;
+                event.preventDefault();
+                hitsausDrag = null;
+                if (typeof clearTekijaGreenJob === 'function') clearTekijaGreenJob(payload.fromUserId);
+                render();
+            });
+        }
         return section;
     }
 
@@ -609,9 +702,36 @@
                 rail.setAttribute('aria-hidden', 'true');
                 if (job) {
                     rail.removeAttribute('aria-hidden');
-                    rail.appendChild(jobNode(job, 'tk-pill', osasto, true));
+                    rail.appendChild(jobNode(job, 'tk-pill', osasto, true, osasto === 'hitsaus', person.id));
                 }
                 row.append(name, rail);
+                if (osasto === 'hitsaus') {
+                    row.addEventListener('dragover', (event) => {
+                        if (!hitsausDrag) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'move';
+                        row.classList.add('tk-lane--drop');
+                    });
+                    row.addEventListener('dragleave', (event) => {
+                        if (event.relatedTarget && row.contains(event.relatedTarget)) return;
+                        row.classList.remove('tk-lane--drop');
+                    });
+                    row.addEventListener('drop', (event) => {
+                        const payload = hitsausDrag;
+                        row.classList.remove('tk-lane--drop');
+                        if (!payload) return;
+                        event.preventDefault();
+                        if (payload.fromUserId && String(payload.fromUserId) === String(person.id)) return;
+                        hitsausDrag = null;
+                        if (payload.fromUserId && typeof clearTekijaGreenJob === 'function') clearTekijaGreenJob(payload.fromUserId);
+                        if (typeof assignHitsausCartToWelder !== 'function') {
+                            render();
+                            return;
+                        }
+                        assignHitsausCartToWelder(person.id, payload.jobNumber, payload.cart);
+                        render();
+                    });
+                }
                 list.appendChild(row);
             });
         }

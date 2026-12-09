@@ -11834,6 +11834,38 @@ function beginHitsausKarryPick(userId, jobNumber) {
     showToast('Valitse kärry tuotelistasta.', 'info');
 }
 
+function assignHitsausCartToWelder(userId, jobNumber, cart) {
+    const userKey = String(userId || '');
+    const cartKey = String(cart || '').trim();
+    const thisJob = String(jobNumber || '');
+    if (!isHitsausWorkerId(userKey) || !cartKey || !thisJob) return false;
+    if (!freeHitsausCarts(thisJob, userKey).includes(cartKey)) {
+        showToast('Kärry ei ole enää vapaa.', 'warning');
+        return false;
+    }
+    const ids = getJobTekijaIds(thisJob);
+    if (!ids.includes(userKey)) {
+        const all = getJobTekijatAll();
+        all[thisJob] = ids.concat(userKey);
+        localStorage.setItem('jobTekijat', JSON.stringify(all));
+    }
+    const green = getGreenJobs();
+    const prevJob = green[userKey] ? String(green[userKey]) : '';
+    green[userKey] = thisJob;
+    if (prevJob !== thisJob) {
+        touchGreenMarkedAt(thisJob);
+        if (prevJob && !jobHasGreenTekijaFrom(green, prevJob)) removeGreenMarkedAt(prevJob);
+    }
+    localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
+    if (prevJob !== thisJob) releaseHitsausKarry(userKey);
+    const map = getHitsausKarryVaraukset();
+    map[userKey] = { jobNumber: thisJob, cart: cartKey };
+    writeHitsausKarryVaraukset(map);
+    if (pendingKarryPick && String(pendingKarryPick.userId) === userKey) pendingKarryPick = null;
+    void syncKokoonpanijatToFirestore();
+    return true;
+}
+
 function chooseHitsausKarry(userId, jobNumber, cart) {
     const cartKey = String(cart || '').trim();
     if (!isHitsausWorkerId(userId) || !isTekijaGreenOnJob(userId, jobNumber)) {
@@ -12907,7 +12939,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         }
 
         const showMaalausReady = osasto === 'maalaamo' && isKuormaKoeJob(jobNumber);
-        const showKarryGroups = osasto === 'saha' || osasto === 'hitsaus';
+        const showKarryGroups = osasto === 'saha' || osasto === 'hitsaus' || osasto === 'sahauslista';
         const itemGroups = showMaalausReady
             ? getMitatMaalausReadyGroups(jobNumber, visibleItemNames, checkedHitsattuAll, readJsonMap('checkedMaalattu'))
             : (showKarryGroups
@@ -12923,7 +12955,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             : null;
         const freePickCarts = karryPick ? new Set(freeHitsausCarts(jobNumber, karryPick.userId)) : null;
         if (karryPick) {
-            html += `<p class="mitat-karry-pick-note">Valitse kärry tuotelistasta.</p>`;
+            html += `<p class="mitat-karry-pick-note">Valitse kärry</p>`;
         }
         visibleGroups.forEach((group) => {
             const showReadyHeader = showMaalausReady && !!group.name;
@@ -12942,20 +12974,40 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             }
             if (showKarryHeader) {
                 const karryCountLabel = group.items.length === 1 ? 'tuote' : 'tuotetta';
-                const holder = osasto === 'hitsaus' ? hitsausKarryHolder(jobNumber, group.cart) : null;
+                const holder = (osasto === 'hitsaus' || osasto === 'sahauslista') ? hitsausKarryHolder(jobNumber, group.cart) : null;
                 const karryLabel = holder && holder.name ? `${group.name} (${holder.name})` : group.name;
                 const viewerId = karryPick ? karryPick.userId : selectedKokoonpanijaId;
                 const otherHolder = !!(holder && (!viewerId || String(holder.id) !== String(viewerId)));
-                const karryGroupClass = !group.cart
-                    ? 'mitat-karry-group mitat-karry-group--ei'
-                    : (otherHolder ? 'mitat-karry-group mitat-karry-group--varattu' : 'mitat-karry-group');
                 const canPick = !!(karryPick && group.cart && !holder && freePickCarts.has(String(group.cart)));
-                const karryNameHtml = canPick
-                    ? `<button type="button" class="mitat-karry-pick-btn" onclick="event.stopPropagation(); chooseHitsausKarry('${sanitizeForAttribute(karryPick.userId)}', '${safeJobAttr}', '${sanitizeForAttribute(group.cart)}')">${escapeHtmlText(karryLabel)}</button>`
-                    : `<span class="mitat-karry-name">${escapeHtmlText(karryLabel)}</span>`;
+                const karryGroupClass = (!group.cart
+                    ? 'mitat-karry-group mitat-karry-group--ei'
+                    : (otherHolder ? 'mitat-karry-group mitat-karry-group--varattu' : 'mitat-karry-group'))
+                    + (canPick ? ' mitat-karry-group--pick' : '');
+                const karryNameHtml = `<span class="mitat-karry-name">${escapeHtmlText(karryLabel)}</span>`;
+                const sahauslistaCartPick = osasto === 'sahauslista'
+                    && !katselu
+                    && !!group.cart
+                    && isLasilistaPdfMode
+                    && selectedLasilistaPdfJobNumber === jobNumber;
+                let cartPickHtml = '';
+                if (sahauslistaCartPick) {
+                    const selectable = lasilistaPdfSelectableNames(jobNumber, group.cart, mittatData[jobNumber], sahaKarrytAll, checkedMitat);
+                    const allSelected = selectable.length > 0 && selectable.every((itemName) => selectedLasilistaPdfItems[`${jobNumber}||${itemName}`]);
+                    const pickClass = allSelected ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-primary';
+                    const pickText = allSelected ? 'Valittu' : 'Valitse';
+                    const pickDisabled = selectable.length ? '' : ' disabled';
+                    const pickTitle = selectable.length ? '' : ' title="Kärryssä ei ole valittavia lasilistoja"';
+                    cartPickHtml = `<button type="button" class="${pickClass}"${pickDisabled}${pickTitle} onclick="event.stopPropagation(); toggleLasilistaPdfCart('${safeJobAttr}', '${sanitizeForAttribute(group.cart)}')">${pickText}</button>`;
+                }
+                if (canPick) {
+                    cartPickHtml = `<button type="button" class="btn btn-sm btn-outline-primary" onclick="event.stopPropagation(); chooseHitsausKarry('${sanitizeForAttribute(karryPick.userId)}', '${safeJobAttr}', '${sanitizeForAttribute(group.cart)}')">Valitse</button>`;
+                }
                 html += `<div class="${karryGroupClass}">`;
                 html += `<div class="mitat-karry-header">`;
+                html += `<div class="d-flex align-items-center gap-2">`;
                 html += karryNameHtml;
+                html += cartPickHtml;
+                html += `</div>`;
                 html += `<span class="mitat-karry-count">${group.items.length} ${karryCountLabel}</span>`;
                 html += `</div>`;
             }
@@ -16158,6 +16210,40 @@ function selectLasilistaPdfJob(jobNumber) {
     loadMittatView();
 }
 
+function lasilistaPdfSelectableNames(jobNumber, cart, jobData, karryt, checkedMitat) {
+    const cartKey = String(cart || '').trim();
+    if (!cartKey) return [];
+    return Object.keys(jobData || {}).filter((itemName) => {
+        if (String((karryt && karryt[`${jobNumber}-${itemName}`]) || '').trim() !== cartKey) return false;
+        if (checkedMitat && checkedMitat[`${jobNumber}-${itemName}`]) return false;
+        return itemHasLasilistat(jobData[itemName]);
+    });
+}
+
+function toggleLasilistaPdfCart(jobNumber, cart) {
+    if (!isLasilistaPdfMode || selectedLasilistaPdfJobNumber !== jobNumber) return;
+    const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
+    const checkedMitat = JSON.parse(localStorage.getItem('checkedMitat') || '{}');
+    const selectable = lasilistaPdfSelectableNames(
+        jobNumber,
+        cart,
+        mittatData[jobNumber],
+        readJsonMap('sahaKarryt'),
+        checkedMitat
+    );
+    if (!selectable.length) {
+        showToast('Kärryssä ei ole valittavia lasilistoja.', 'warning');
+        return;
+    }
+    const allSelected = selectable.every((itemName) => selectedLasilistaPdfItems[`${jobNumber}||${itemName}`]);
+    selectable.forEach((itemName) => {
+        const itemKey = `${jobNumber}||${itemName}`;
+        if (allSelected) delete selectedLasilistaPdfItems[itemKey];
+        else selectedLasilistaPdfItems[itemKey] = true;
+    });
+    loadMittatView();
+}
+
 function toggleLasilistaPdfItem(jobNumber, itemName) {
     if (!isLasilistaPdfMode || selectedLasilistaPdfJobNumber !== jobNumber) return;
 
@@ -16339,7 +16425,9 @@ async function generateLasilistaSummaryPdf(jobNumber, groupedRows, lasilistaColo
 
     const cleanJob = String(jobNumber).replace(/[^a-zA-Z0-9_-]/g, '_');
     const cleanDate = dateText.replace(/\./g, '-');
-    doc.save(`lasilistat_${cleanJob}_${cleanDate}.pdf`);
+    const cleanColor = labelColor.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const colorPart = cleanColor ? `_${cleanColor}` : '';
+    doc.save(`lasilistat_${cleanJob}${colorPart}_${cleanDate}.pdf`);
 }
 
 async function downloadLasilistaSummaryPdf(jobNumber) {
@@ -16359,32 +16447,38 @@ async function downloadLasilistaSummaryPdf(jobNumber) {
 
     const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
     const jobData = mittatData[jobNumber] || {};
-    const selectedColors = Array.from(new Set(
-        selectedItemNames
-            .map((itemName) => String(jobData[itemName]?.lasilistaColor || '').trim())
-            .filter((color) => color !== '')
-    ));
+    const namesByColor = new Map();
+    selectedItemNames.forEach((itemName) => {
+        const color = String(jobData[itemName]?.lasilistaColor || '').trim();
+        if (!namesByColor.has(color)) namesByColor.set(color, []);
+        namesByColor.get(color).push(itemName);
+    });
 
-    if (selectedColors.length > 1) {
-        showToast('Et voi yhdistää eri värisiä lasilistoja samaan Lasilistat PDF -tiedostoon.', 'warning');
-        return;
-    }
-
-    const groupedRows = collectCombinedLasilistaRows(jobNumber, selectedItemNames);
-    const hasRows = Object.values(groupedRows).some((rowsByLength) => Object.keys(rowsByLength).length > 0);
-    if (!hasRows) {
+    const pdfGroups = [];
+    namesByColor.forEach((names, color) => {
+        const groupedRows = collectCombinedLasilistaRows(jobNumber, names);
+        const hasRows = Object.values(groupedRows).some((rowsByLength) => Object.keys(rowsByLength).length > 0);
+        if (hasRows) pdfGroups.push({ color, names, groupedRows });
+    });
+    if (!pdfGroups.length) {
         showToast('Valituista tuotteista ei löytynyt lasilistoja.', 'warning');
         return;
     }
 
     try {
-        await generateLasilistaSummaryPdf(jobNumber, groupedRows, selectedColors[0] || '');
+        for (let index = 0; index < pdfGroups.length; index += 1) {
+            const group = pdfGroups[index];
+            if (index > 0) await new Promise((resolve) => setTimeout(resolve, 400));
+            await generateLasilistaSummaryPdf(jobNumber, group.groupedRows, group.color);
+        }
 
         const checkedMitat = JSON.parse(localStorage.getItem('checkedMitat') || '{}');
-        selectedItemNames.forEach((itemName) => {
-            const checkKey = `${jobNumber}-${itemName}`;
-            if (!checkedMitat[checkKey]) applyLasilistaCheckpointToVarasto(checkKey, true);
-            checkedMitat[checkKey] = true;
+        pdfGroups.forEach((group) => {
+            group.names.forEach((itemName) => {
+                const checkKey = `${jobNumber}-${itemName}`;
+                if (!checkedMitat[checkKey]) applyLasilistaCheckpointToVarasto(checkKey, true);
+                checkedMitat[checkKey] = true;
+            });
         });
         localStorage.setItem('checkedMitat', JSON.stringify(checkedMitat));
         dualWriteMitatState(jobNumber);
@@ -16396,7 +16490,8 @@ async function downloadLasilistaSummaryPdf(jobNumber) {
         if (mittatView && !mittatView.classList.contains('d-none')) {
             loadMittatView();
         }
-        showToast('Lasilistat PDF ladattu. Lasilistat merkitty.', 'success');
+        const fileWord = pdfGroups.length === 1 ? 'Lasilistat PDF ladattu.' : `${pdfGroups.length} lasilistojen PDF-tiedostoa ladattu.`;
+        showToast(`${fileWord} Lasilistat merkitty.`, 'success');
     } catch (error) {
         console.error('❌ Lasilistat PDF -luonti epäonnistui:', error);
         showToast('Lasilistat PDF -luonti epäonnistui.', 'error');
