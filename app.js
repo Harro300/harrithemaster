@@ -11866,6 +11866,30 @@ function assignHitsausCartToWelder(userId, jobNumber, cart) {
     return true;
 }
 
+function assignListotusJobToPerson(userId, jobNumber) {
+    const userKey = String(userId || '');
+    const thisJob = String(jobNumber || '');
+    if (!userKey || !thisJob) return false;
+    if (!getKokoonpanijat().some((user) => user.id === userKey)) return false;
+    const ids = getJobTekijaIds(thisJob);
+    if (!ids.includes(userKey)) {
+        const all = getJobTekijatAll();
+        all[thisJob] = ids.concat(userKey);
+        localStorage.setItem('jobTekijat', JSON.stringify(all));
+    }
+    const green = getGreenJobs();
+    const prevJob = green[userKey] ? String(green[userKey]) : '';
+    green[userKey] = thisJob;
+    if (prevJob !== thisJob) {
+        touchGreenMarkedAt(thisJob);
+        if (prevJob && !jobHasGreenTekijaFrom(green, prevJob)) removeGreenMarkedAt(prevJob);
+    }
+    localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
+    if (pendingKarryPick && String(pendingKarryPick.userId) === userKey) pendingKarryPick = null;
+    void syncKokoonpanijatToFirestore();
+    return true;
+}
+
 function chooseHitsausKarry(userId, jobNumber, cart) {
     const cartKey = String(cart || '').trim();
     if (!isHitsausWorkerId(userId) || !isTekijaGreenOnJob(userId, jobNumber)) {
@@ -18299,10 +18323,25 @@ function renderHitsausItemCheckpoints(ctx) {
     return renderFixedOsastoCheckpoints(ctx, ['sahattu', 'hitsattu']);
 }
 
+function renderSahattuOnlyCheckpoint(ctx) {
+    const stage = itemDepartmentStage(ctx.jobNumber, ctx.itemName);
+    const safeKey = sanitizeForAttribute(ctx.checkKey);
+    return renderHitsausStageBox('sahattu', ctx.itemName, stage.sahattu, safeKey, ctx.katselu, false);
+}
+
+function renderMaalattuOnlyCheckpoint(ctx) {
+    const stage = itemDepartmentStage(ctx.jobNumber, ctx.itemName);
+    const safeKey = sanitizeForAttribute(ctx.checkKey);
+    const blocked = !ctx.katselu && !stage.maalattu && !stage.hitsattu;
+    return renderHitsausStageBox('maalattu', ctx.itemName, stage.maalattu, safeKey, ctx.katselu, blocked);
+}
+
 function renderDepartmentItemCheckpoints(ctx, osasto) {
     if (osasto === 'saha') return renderFixedOsastoCheckpoints(ctx, ['sahattu']);
     if (osasto === 'hitsaus') return renderHitsausItemCheckpoints(ctx);
     if (osasto === 'maalaamo') return renderFixedOsastoCheckpoints(ctx, ['sahattu', 'hitsattu', 'maalattu']);
+    if (osasto === 'maalattu') return renderMaalattuOnlyCheckpoint(ctx);
+    if (osasto === 'sahattu') return renderSahattuOnlyCheckpoint(ctx);
     if (osasto === 'sahauslista') return renderLasilistatOnlyCheckpoints(ctx);
     return renderKoeItemCheckpoints(ctx);
 }
@@ -18451,14 +18490,17 @@ function toggleKoeDepartmentCheck(checkKey, stage, sourceEl) {
     const itemName = checkKey.slice(jobNumber.length + 1);
     const current = itemDepartmentStage(jobNumber, itemName);
     const osasto = selectedKokoonpanijaOsasto();
+    const chainMaalattu = isTuotantoketjuView && stage === 'maalattu';
+    const chainSahattu = isTuotantoketjuView && stage === 'sahattu';
+    const chainStage = chainMaalattu || chainSahattu;
     const fixedStages = osasto === 'saha'
         ? ['sahattu']
         : (osasto === 'hitsaus'
             ? ['sahattu', 'hitsattu']
             : (osasto === 'maalaamo' ? ['sahattu', 'hitsattu', 'maalattu'] : null));
-    if (fixedStages && !fixedStages.includes(stage)) return;
+    if (!chainStage && fixedStages && !fixedStages.includes(stage)) return;
     const visibleEntry = koeVisibleStages(current).find((item) => item.id === stage);
-    const entry = fixedStages ? { id: stage, checked: !!current[stage] } : visibleEntry;
+    const entry = (fixedStages || chainStage) ? { id: stage, checked: !!current[stage] } : visibleEntry;
     if (!entry) return;
     if (!entry.checked && stage === 'hitsattu' && !current.sahattu) {
         showToast('Merkitse ensin sahattu ennen hitsattu-merkintää.', 'warning');
@@ -18481,10 +18523,16 @@ function toggleKoeDepartmentCheck(checkKey, stage, sourceEl) {
         localStorage.setItem(KOE_STAGE_STORES[stage], JSON.stringify(map));
         dualWriteMitatState(jobNumber);
         if (stage === 'hitsattu') refreshHitsausKarryAfterWeld(jobNumber);
+        if (chainMaalattu && window.Tuotantoketju && typeof Tuotantoketju.holdMaalattuMove === 'function') {
+            Tuotantoketju.holdMaalattuMove(checkKey);
+        }
         finishKoeCheckpointUi(stageEl, jobNumber, itemName, matchedBefore);
         return;
     }
 
+    if (stage === 'maalattu' && window.Tuotantoketju && typeof Tuotantoketju.releaseMaalattuHold === 'function') {
+        Tuotantoketju.releaseMaalattuHold(checkKey);
+    }
     if (stage === 'sahattu') {
         const karryt = readJsonMap('sahaKarryt');
         if (Object.prototype.hasOwnProperty.call(karryt, checkKey)) {

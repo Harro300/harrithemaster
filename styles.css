@@ -6224,6 +6224,14 @@ button.kk-move-day {
     font-size: 13px;
 }
 
+.tk-upcoming-count {
+    margin-left: 0.3rem;
+    color: #6b6760;
+    font-size: 1em;
+    font-weight: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
 .tk-dialog.is-fullscreen {
     position: fixed;
     inset: 0;

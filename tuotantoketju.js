@@ -11,9 +11,15 @@
     let openOsasto = 'listotus';
     let openCart = '';
     let openFromLane = false;
+    let openCheckpoint = '';
     let fullscreen = false;
     let heldOsasto = null;
     let holdingOsasto = false;
+    let karryPickJob = '';
+    const karryPickItems = new Set();
+    let showUpcoming = false;
+    const MAALATTU_HOLD_MS = 2000;
+    const maalattuHold = new Map();
 
     function readMap(key) {
         try {
@@ -174,7 +180,7 @@
                     sahattu: !!sahattu[key],
                     karry: !!karryt[key],
                     hitsattu: !!hitsattu[key],
-                    maalattu: !!maalattu[key],
+                    maalattu: !!maalattu[key] && !maalattuHold.has(key),
                     tehty: !!done[key],
                     packed: !!packed[key]
                 })].push(String(name));
@@ -220,13 +226,13 @@
         };
     }
 
-    let hitsausDrag = null;
+    let chainDrag = null;
 
-    function jobNode(item, className, osasto, fromLane, dragSource, fromUserId) {
+    function jobNode(item, className, osasto, fromLane, dragKind, fromUserId, checkpointOsasto) {
         const node = document.createElement('button');
         node.type = 'button';
         node.className = className;
-        const cartLabel = dragSource && !fromLane && item.cart ? ' (K' + String(item.cart) + ')' : '';
+        const cartLabel = dragKind === 'hitsaus' && !fromLane && item.cart ? ' (K' + String(item.cart) + ')' : '';
         const label = item.jobNumber + cartLabel + ', ' + item.count + (item.count === 1 ? ' tuote' : ' tuotetta') + '. Näytä tuotteet';
         node.title = item.names.join(', ');
         node.setAttribute('aria-label', label);
@@ -234,12 +240,14 @@
         node.appendChild(element('span', 'tk-job', item.jobNumber + cartLabel));
         node.appendChild(element('span', 'tk-count', String(item.count)));
         let suppressClick = false;
-        if (dragSource && item.cart) {
+        const canDrag = dragKind === 'listotus' || (dragKind === 'hitsaus' && item.cart);
+        if (canDrag) {
             node.draggable = true;
             node.addEventListener('dragstart', (event) => {
-                hitsausDrag = {
+                chainDrag = {
+                    kind: dragKind,
                     jobNumber: String(item.jobNumber),
-                    cart: String(item.cart),
+                    cart: item.cart ? String(item.cart) : '',
                     fromUserId: fromUserId ? String(fromUserId) : ''
                 };
                 suppressClick = true;
@@ -248,7 +256,7 @@
                 node.classList.add('is-dragging');
             });
             node.addEventListener('dragend', () => {
-                hitsausDrag = null;
+                chainDrag = null;
                 node.classList.remove('is-dragging');
                 document.querySelectorAll('.tk-lane--drop, .tk-queue--drop').forEach((row) => row.classList.remove('tk-lane--drop', 'tk-queue--drop'));
                 setTimeout(() => { suppressClick = false; }, 80);
@@ -260,7 +268,7 @@
                 event.stopPropagation();
                 return;
             }
-            openJob(item.jobNumber, osasto, item.cart || '', !!fromLane);
+            openJob(item.jobNumber, osasto, item.cart || '', !!fromLane, checkpointOsasto || '');
         });
         return node;
     }
@@ -339,6 +347,9 @@
         }
         if (done[key] && packed[key]) stage.appendChild(element('span', 'mitat-packed-label', '(Pakattu!)'));
         line.append(lead, stage);
+        if (checkpointOsasto === 'sahattu' && karryPickJob === String(jobNumber)) {
+            line.appendChild(karryPickButton(jobNumber, itemName));
+        }
         main.appendChild(line);
         header.appendChild(main);
         const meta = [];
@@ -387,13 +398,57 @@
             const karryt = readMap('sahaKarryt');
             ordered = ordered.filter((name) => String(karryt[jobNumber + '-' + name] || '').trim() === cartKey);
         }
+        if (checkpointOsasto === 'maalattu') {
+            const hitsattu = readMap('checkedHitsattu');
+            const maalattu = readMap('checkedMaalattu');
+            ordered = ordered.filter((name) => {
+                const key = jobNumber + '-' + name;
+                if (packed[key] || done[key] || (maalattu[key] && !maalattuHold.has(key))) return false;
+                return !!hitsattu[key];
+            });
+        }
+        if (checkpointOsasto === 'sahattu') {
+            const sahattu = readMap('checkedSahattu');
+            const hitsattu = readMap('checkedHitsattu');
+            const maalattu = readMap('checkedMaalattu');
+            const karryt = readMap('sahaKarryt');
+            ordered = ordered.filter((name) => {
+                const key = jobNumber + '-' + name;
+                if (packed[key] || done[key] || maalattu[key] || hitsattu[key]) return false;
+                if (sahattu[key] && String(karryt[key] || '').trim()) return false;
+                return true;
+            });
+        }
+        const listotusLane = openFromLane && openOsasto === 'listotus';
+        let upcoming = [];
+        if (listotusLane) {
+            const sahattu = readMap('checkedSahattu');
+            const hitsattu = readMap('checkedHitsattu');
+            const maalattu = readMap('checkedMaalattu');
+            const karryt = readMap('sahaKarryt');
+            const onBelt = [];
+            ordered.forEach((name) => {
+                const key = jobNumber + '-' + name;
+                const stage = stageOf({
+                    sahattu: !!sahattu[key],
+                    karry: !!String(karryt[key] || '').trim(),
+                    hitsattu: !!hitsattu[key],
+                    maalattu: !!maalattu[key] && !maalattuHold.has(key),
+                    tehty: !!done[key],
+                    packed: !!packed[key]
+                });
+                if (stage === 'listotus') onBelt.push(name);
+                else upcoming.push(name);
+            });
+            ordered = onBelt;
+        }
         const useKarry = !!cartKey && typeof getMitatItemKarryGroups === 'function';
         const groups = useKarry
             ? getMitatItemKarryGroups(jobNumber, ordered, readMap('sahaKarryt'))
             : (typeof getMitatItemBlockGroups === 'function'
                 ? getMitatItemBlockGroups(jobNumber, ordered, blocks, itemBlocks)
                 : [{ id: null, name: null, shipDate: '', items: ordered }]);
-        const progressNames = cartKey ? ordered : names;
+        const progressNames = (cartKey || checkpointOsasto === 'maalattu' || checkpointOsasto === 'sahattu' || listotusLane) ? ordered : names;
         const doneCount = progressNames.filter((name) => done[jobNumber + '-' + name]).length;
 
         const card = element('div', 'mitat-job-section');
@@ -412,10 +467,16 @@
             noteButton('job', jobNumber, '', !!(jobNote && String(jobNote).trim())),
             progressRing(doneCount, progressNames.length)
         );
+        if (checkpointOsasto === 'sahattu') row.appendChild(karryPickActions(jobNumber));
         header.appendChild(row);
         const list = element('div', 'mitat-job-items');
         if (!ordered.length) {
-            list.appendChild(element('p', 'tk-dialog-empty', 'Työllä ei ole tuotteita.'));
+            const emptyText = listotusLane
+                ? 'Ei listotuksen tuotteita.'
+                : (checkpointOsasto === 'maalattu'
+                    ? 'Ei maalattavia tuotteita.'
+                    : (checkpointOsasto === 'sahattu' ? 'Ei sahan jonon tuotteita.' : 'Työllä ei ole tuotteita.'));
+            list.appendChild(element('p', 'tk-dialog-empty', emptyText));
         } else {
             groups.forEach((group) => {
                 if (useKarry) {
@@ -478,8 +539,156 @@
                 if (showHeader) list.appendChild(host);
             });
         }
+        if (listotusLane && upcoming.length) {
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'btn btn-sm btn-outline-primary mt-2';
+            toggle.append(showUpcoming ? 'Piilota tulevat' : 'Näytä tulevat');
+            const count = element('span', 'tk-upcoming-count', '(' + upcoming.length + ')');
+            count.title = upcoming.length === 1 ? '1 tuleva tuote' : upcoming.length + ' tulevaa tuotetta';
+            toggle.append(count);
+            toggle.addEventListener('click', (event) => {
+                event.stopPropagation();
+                showUpcoming = !showUpcoming;
+                paintDialog();
+            });
+            list.appendChild(toggle);
+            if (showUpcoming) {
+                upcoming.forEach((name) => list.appendChild(itemRow(jobNumber, name, items[name], notes, done, packed, '')));
+            }
+        }
         card.append(header, list);
         return card;
+    }
+
+    function clearKarryPick() {
+        karryPickJob = '';
+        karryPickItems.clear();
+    }
+
+    function sawnKarryKeys(jobNumber) {
+        const items = readMap('mittatData')[jobNumber];
+        if (!items || typeof items !== 'object') return [];
+        const sahattu = readMap('checkedSahattu');
+        const karryt = readMap('sahaKarryt');
+        const hidden = readMap('hiddenMitatItems');
+        return Object.keys(items).filter((name) => {
+            const key = jobNumber + '-' + name;
+            return !!sahattu[key] && !String(karryt[key] || '').trim() && !hidden[key];
+        }).map((name) => jobNumber + '||' + name);
+    }
+
+    function toggleChainKarryMode(jobNumber) {
+        const id = String(jobNumber);
+        if (karryPickJob === id) {
+            clearKarryPick();
+        } else {
+            karryPickJob = id;
+            karryPickItems.clear();
+            sawnKarryKeys(id).forEach((key) => karryPickItems.add(key));
+        }
+        paintDialog();
+    }
+
+    function toggleChainKarryItem(jobNumber, itemName) {
+        const checkKey = jobNumber + '-' + itemName;
+        if (!readMap('checkedSahattu')[checkKey]) {
+            if (typeof showToast === 'function') showToast('Merkitse tuote ensin sahatuksi.', 'warning');
+            return;
+        }
+        if (String(readMap('sahaKarryt')[checkKey] || '').trim()) {
+            if (typeof showToast === 'function') showToast('Tuote on jo kärryssä.', 'warning');
+            return;
+        }
+        const itemKey = jobNumber + '||' + itemName;
+        if (karryPickItems.has(itemKey)) karryPickItems.delete(itemKey);
+        else karryPickItems.add(itemKey);
+        paintDialog();
+    }
+
+    function commitChainKarry(jobNumber) {
+        const prefix = String(jobNumber) + '||';
+        const selected = [...karryPickItems]
+            .filter((key) => key.startsWith(prefix))
+            .map((key) => key.slice(prefix.length));
+        if (!selected.length) {
+            if (typeof showToast === 'function') showToast('Valitse vähintään yksi tuote kärryyn.', 'warning');
+            return;
+        }
+        const input = window.prompt('Anna kärryn numero:');
+        if (input === null) {
+            if (typeof showToast === 'function') showToast('Kärryyn vienti peruttu.', 'info');
+            return;
+        }
+        const number = String(input).trim();
+        if (!number) {
+            if (typeof showToast === 'function') showToast('Anna kärryn numero.', 'warning');
+            return;
+        }
+        const karryt = readMap('sahaKarryt');
+        const sahattu = readMap('checkedSahattu');
+        let saved = 0;
+        selected.forEach((itemName) => {
+            const checkKey = jobNumber + '-' + itemName;
+            if (!sahattu[checkKey] || String(karryt[checkKey] || '').trim()) return;
+            karryt[checkKey] = number;
+            saved += 1;
+        });
+        if (!saved) {
+            if (typeof showToast === 'function') showToast('Valitse sahattuja tuotteita, jotka eivät ole vielä kärryssä.', 'warning');
+            return;
+        }
+        localStorage.setItem('sahaKarryt', JSON.stringify(karryt));
+        if (typeof dualWriteMitatState === 'function') dualWriteMitatState(jobNumber);
+        clearKarryPick();
+        if (typeof showToast === 'function') showToast('Tuotteet viety kärryyn ' + number + '.', 'success');
+        refresh();
+    }
+
+    function karryPickButton(jobNumber, itemName) {
+        const checkKey = jobNumber + '-' + itemName;
+        const sahattu = !!readMap('checkedSahattu')[checkKey];
+        const inCart = !!String(readMap('sahaKarryt')[checkKey] || '').trim();
+        const selected = karryPickItems.has(jobNumber + '||' + itemName);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = selected ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-primary';
+        button.textContent = selected ? 'Valittu' : 'Valitse';
+        if (!sahattu || inCart) {
+            button.disabled = true;
+            button.title = !sahattu ? 'Merkitse ensin sahatuksi' : 'Tuote on jo kärryssä';
+        }
+        button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            toggleChainKarryItem(jobNumber, itemName);
+        });
+        return button;
+    }
+
+    function karryPickActions(jobNumber) {
+        const active = karryPickJob === String(jobNumber);
+        const wrap = element('div', 'd-flex align-items-center gap-2');
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = active ? 'btn btn-sm btn-success' : 'btn btn-sm btn-primary';
+        pick.textContent = active ? '✅ Kärry-tila päällä' : 'Valitse kärry';
+        pick.addEventListener('click', (event) => {
+            event.stopPropagation();
+            toggleChainKarryMode(jobNumber);
+        });
+        wrap.appendChild(pick);
+        if (active) {
+            const commit = document.createElement('button');
+            commit.type = 'button';
+            commit.className = 'btn btn-sm btn-warning';
+            commit.textContent = 'Vie kärryyn';
+            commit.addEventListener('click', (event) => {
+                event.stopPropagation();
+                commitChainKarry(jobNumber);
+            });
+            wrap.appendChild(commit);
+        }
+        return wrap;
     }
 
     function holdOsasto(osasto) {
@@ -521,13 +730,15 @@
         const body = dialogEl.querySelector('.tk-dialog-body');
         const top = body.scrollTop;
         dialogEl.classList.toggle('is-fullscreen', fullscreen);
-        if (fullscreen && typeof buildTuotantoketjuJobCardHtml === 'function') {
+        const listotusLane = openFromLane && openOsasto === 'listotus';
+        if (fullscreen && !openCheckpoint && !listotusLane && typeof buildTuotantoketjuJobCardHtml === 'function') {
             const html = buildTuotantoketjuJobCardHtml(openJobNumber, openOsasto, openCart);
             body.innerHTML = html || '<p class="tk-dialog-empty">Työllä ei ole tuotteita.</p>';
             const title = body.querySelector('.mitat-job-title');
             if (title) title.id = 'tkDialogTitle';
         } else {
-            body.replaceChildren(jobCard(openJobNumber, openCart, openFromLane ? openOsasto : ''));
+            const checkpoint = openFromLane ? openOsasto : openCheckpoint;
+            body.replaceChildren(jobCard(openJobNumber, openCart, checkpoint));
         }
         body.scrollTop = top;
         const expand = dialogEl.querySelector('.tk-dialog-expand');
@@ -564,7 +775,10 @@
             openJobNumber = null;
             openCart = '';
             openFromLane = false;
+            openCheckpoint = '';
             fullscreen = false;
+            clearKarryPick();
+            showUpcoming = false;
             dialogEl.classList.remove('is-fullscreen');
             releaseOsasto();
         });
@@ -572,12 +786,19 @@
         return dialogEl;
     }
 
-    function openJob(jobNumber, osasto, cart, fromLane) {
+    function openJob(jobNumber, osasto, cart, fromLane, checkpointOsasto) {
+        const keepUpcoming = openFromLane && openOsasto === 'listotus'
+            && String(openJobNumber) === String(jobNumber)
+            && !!fromLane
+            && osasto !== 'hitsaus';
+        if (!keepUpcoming) showUpcoming = false;
         const dialog = ensureDialog();
         openJobNumber = String(jobNumber);
         openOsasto = osasto === 'hitsaus' ? 'hitsaus' : 'listotus';
         openCart = openOsasto === 'hitsaus' && cart ? String(cart) : '';
         openFromLane = !!fromLane;
+        openCheckpoint = fromLane ? '' : String(checkpointOsasto || '');
+        if (openCheckpoint !== 'sahattu' || karryPickJob !== String(jobNumber)) clearKarryPick();
         fullscreen = false;
         releaseOsasto();
         if (openFromLane) holdOsasto(openOsasto);
@@ -602,8 +823,9 @@
         row.appendChild(element('span', 'tk-total', String(total)));
         head.appendChild(row);
         const list = element('div', 'tk-queue-list');
-        const dragSource = stage === 'hitsaus';
-        items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip', osasto, false, dragSource)));
+        const dragKind = stage === 'hitsaus' ? 'hitsaus' : (stage === 'listotus' ? 'listotus' : '');
+        const checkpoint = stage === 'maalaus' ? 'maalattu' : (stage === 'saha' ? 'sahattu' : '');
+        items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip', osasto, false, dragKind, '', checkpoint)));
         if (!items.length) list.appendChild(element('p', 'tk-queue-empty', 'Tyhjä'));
         if (listOsasto || openPaketit) {
             section.classList.add('is-openable');
@@ -634,9 +856,9 @@
             });
         }
         section.append(head, list);
-        if (stage === 'hitsaus') {
+        if (stage === 'hitsaus' || stage === 'listotus') {
             section.addEventListener('dragover', (event) => {
-                if (!hitsausDrag || !hitsausDrag.fromUserId) return;
+                if (!chainDrag || chainDrag.kind !== stage || !chainDrag.fromUserId) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
                 section.classList.add('tk-queue--drop');
@@ -646,11 +868,11 @@
                 section.classList.remove('tk-queue--drop');
             });
             section.addEventListener('drop', (event) => {
-                const payload = hitsausDrag;
+                const payload = chainDrag;
                 section.classList.remove('tk-queue--drop');
-                if (!payload || !payload.fromUserId) return;
+                if (!payload || payload.kind !== stage || !payload.fromUserId) return;
                 event.preventDefault();
-                hitsausDrag = null;
+                chainDrag = null;
                 if (typeof clearTekijaGreenJob === 'function') clearTekijaGreenJob(payload.fromUserId);
                 render();
             });
@@ -702,12 +924,12 @@
                 rail.setAttribute('aria-hidden', 'true');
                 if (job) {
                     rail.removeAttribute('aria-hidden');
-                    rail.appendChild(jobNode(job, 'tk-pill', osasto, true, osasto === 'hitsaus', person.id));
+                    rail.appendChild(jobNode(job, 'tk-pill', osasto, true, osasto === 'hitsaus' || osasto === 'listotus' ? osasto : '', person.id));
                 }
                 row.append(name, rail);
-                if (osasto === 'hitsaus') {
+                if (osasto === 'hitsaus' || osasto === 'listotus') {
                     row.addEventListener('dragover', (event) => {
-                        if (!hitsausDrag) return;
+                        if (!chainDrag || chainDrag.kind !== osasto) return;
                         event.preventDefault();
                         event.dataTransfer.dropEffect = 'move';
                         row.classList.add('tk-lane--drop');
@@ -717,18 +939,18 @@
                         row.classList.remove('tk-lane--drop');
                     });
                     row.addEventListener('drop', (event) => {
-                        const payload = hitsausDrag;
+                        const payload = chainDrag;
                         row.classList.remove('tk-lane--drop');
-                        if (!payload) return;
+                        if (!payload || payload.kind !== osasto) return;
                         event.preventDefault();
                         if (payload.fromUserId && String(payload.fromUserId) === String(person.id)) return;
-                        hitsausDrag = null;
+                        chainDrag = null;
                         if (payload.fromUserId && typeof clearTekijaGreenJob === 'function') clearTekijaGreenJob(payload.fromUserId);
-                        if (typeof assignHitsausCartToWelder !== 'function') {
-                            render();
-                            return;
+                        if (payload.kind === 'hitsaus' && typeof assignHitsausCartToWelder === 'function') {
+                            assignHitsausCartToWelder(person.id, payload.jobNumber, payload.cart);
+                        } else if (payload.kind === 'listotus' && typeof assignListotusJobToPerson === 'function') {
+                            assignListotusJobToPerson(person.id, payload.jobNumber);
                         }
-                        assignHitsausCartToWelder(person.id, payload.jobNumber, payload.cart);
                         render();
                     });
                 }
@@ -836,6 +1058,24 @@
         paintDialog();
     }
 
+    function holdMaalattuMove(key) {
+        const id = String(key || '');
+        if (!id) return;
+        const previous = maalattuHold.get(id);
+        if (previous) clearTimeout(previous);
+        maalattuHold.set(id, setTimeout(() => {
+            maalattuHold.delete(id);
+            refresh();
+        }, MAALATTU_HOLD_MS));
+    }
+
+    function releaseMaalattuHold(key) {
+        const timer = maalattuHold.get(String(key || ''));
+        if (!timer) return;
+        clearTimeout(timer);
+        maalattuHold.delete(String(key || ''));
+    }
+
     function queueJobIds(stage) {
         const rows = buildModel().queues[String(stage || '')] || [];
         const ids = new Set();
@@ -850,6 +1090,8 @@
         close: closeDialog,
         releaseHold: releaseHold,
         isHoldingOsasto: function () { return holdingOsasto; },
-        queueJobIds: queueJobIds
+        queueJobIds: queueJobIds,
+        holdMaalattuMove: holdMaalattuMove,
+        releaseMaalattuHold: releaseMaalattuHold
     };
 })();
