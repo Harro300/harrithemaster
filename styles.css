@@ -6306,13 +6306,11 @@ button.kk-move-day {
     padding-right: 168px;
 }
 
-.tk-dialog:not(.is-fullscreen) .mitat-job-header,
-.tk-dialog:not(.is-fullscreen) .mitat-item-header {
+.tk-dialog:not(.is-fullscreen) .mitat-job-header {
     cursor: default;
 }
 
-.tk-dialog:not(.is-fullscreen) .mitat-job-header:hover,
-.tk-dialog:not(.is-fullscreen) .mitat-item-header:hover {
+.tk-dialog:not(.is-fullscreen) .mitat-job-header:hover {
     background-color: transparent;
 }
 

@@ -17,6 +17,8 @@
     let holdingOsasto = false;
     let karryPickJob = '';
     const karryPickItems = new Set();
+    let packingPickJob = '';
+    const packingPickItems = new Set();
     let showUpcoming = false;
     const MAALATTU_HOLD_MS = 2000;
     const maalattuHold = new Map();
@@ -336,6 +338,7 @@
         lead.append(sizer, leadRow);
         const stage = element('div', 'koe-item-stage');
         const showChecks = checkpointOsasto
+            && checkpointOsasto !== 'tehty'
             && typeof isKuormaKoeJob === 'function'
             && isKuormaKoeJob(jobNumber)
             && typeof buildKoeCheckpointCtx === 'function'
@@ -350,7 +353,11 @@
         if (checkpointOsasto === 'sahattu' && karryPickJob === String(jobNumber)) {
             line.appendChild(karryPickButton(jobNumber, itemName));
         }
-        main.appendChild(line);
+        if (checkpointOsasto === 'tehty' && packingPickJob === String(jobNumber)) {
+            line.appendChild(packingPickButton(jobNumber, itemName));
+        }
+        const icon = element('span', 'mitat-toggle-icon', '▼');
+        main.append(line, icon);
         header.appendChild(main);
         const meta = [];
         const color = String(item && item.lasilistaColor || '').trim();
@@ -358,8 +365,79 @@
         if (color) meta.push(color);
         if (units) meta.push(units);
         if (meta.length) header.appendChild(element('div', 'mitat-item-header-secondary', meta.join(' / ')));
-        section.appendChild(header);
+        header.setAttribute('role', 'button');
+        header.tabIndex = 0;
+        header.setAttribute('aria-expanded', 'false');
+        header.setAttribute('aria-label', 'Avaa tai sulje ' + itemName);
+        const details = itemDetails(jobNumber, itemName, item);
+        const toggleDetails = (event) => {
+            if (event.target.closest('button, [role="checkbox"], a, input, textarea')) return;
+            const open = details.style.display === 'none';
+            details.style.display = open ? 'block' : 'none';
+            icon.textContent = open ? '▲' : '▼';
+            icon.classList.toggle('rotated', open);
+            header.setAttribute('aria-expanded', open ? 'true' : 'false');
+        };
+        header.addEventListener('click', toggleDetails);
+        header.addEventListener('keydown', (event) => {
+            if (event.target !== header) return;
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            toggleDetails(event);
+        });
+        section.append(header, details);
         return section;
+    }
+
+    function itemDetails(jobNumber, itemName, item) {
+        const details = element('div', 'mitat-details');
+        details.style.display = 'none';
+        const sections = item && Array.isArray(item.data) ? item.data : [];
+        sections.forEach((part) => {
+            const block = element('div', 'mitat-result-section');
+            const title = typeof getLasilistaSectionTitle === 'function'
+                ? getLasilistaSectionTitle(part && part.title, item)
+                : String(part && part.title || '');
+            block.appendChild(element('h6', '', title));
+            const rows = element('div', 'mitat-result-items');
+            const parts = part && Array.isArray(part.items) ? part.items : [];
+            parts.forEach((resultItem) => {
+                const row = element('div', 'mitat-result-item');
+                row.append(
+                    element('span', 'mitat-result-label', resultItem && resultItem.label),
+                    element('span', 'mitat-result-value', resultItem && resultItem.value)
+                );
+                rows.appendChild(row);
+            });
+            block.appendChild(rows);
+            details.appendChild(block);
+        });
+        const added = typeof formatProductionAddedLabel === 'function'
+            ? formatProductionAddedLabel(item && item.timestamp)
+            : '';
+        if (added) details.appendChild(element('p', 'mitat-added-at', added));
+        if (typeof isKatseluMode !== 'function' || !isKatseluMode()) {
+            const actions = element('div', 'd-flex justify-content-end align-items-center gap-2 mt-2');
+            const copy = document.createElement('button');
+            copy.type = 'button';
+            copy.className = 'btn btn-primary btn-sm';
+            copy.textContent = '📋 Kopioi';
+            copy.addEventListener('click', (event) => {
+                event.stopPropagation();
+                if (typeof copyMittaResults === 'function') copyMittaResults(jobNumber, itemName, event);
+            });
+            const pdf = document.createElement('button');
+            pdf.type = 'button';
+            pdf.className = 'btn btn-danger btn-sm';
+            pdf.textContent = '📄 PDF';
+            pdf.addEventListener('click', (event) => {
+                event.stopPropagation();
+                if (typeof exportMittaToPDF === 'function') exportMittaToPDF(jobNumber, itemName);
+            });
+            actions.append(copy, pdf);
+            details.appendChild(actions);
+        }
+        return details;
     }
 
     function blockHeader(jobNumber, group, names, itemBlocks, done, blockList) {
@@ -419,6 +497,23 @@
                 return true;
             });
         }
+        if (checkpointOsasto === 'tehty') {
+            const sahattu = readMap('checkedSahattu');
+            const hitsattu = readMap('checkedHitsattu');
+            const maalattu = readMap('checkedMaalattu');
+            const karryt = readMap('sahaKarryt');
+            ordered = ordered.filter((name) => {
+                const key = jobNumber + '-' + name;
+                return stageOf({
+                    sahattu: !!sahattu[key],
+                    karry: !!String(karryt[key] || '').trim(),
+                    hitsattu: !!hitsattu[key],
+                    maalattu: !!maalattu[key] && !maalattuHold.has(key),
+                    tehty: !!done[key],
+                    packed: !!packed[key]
+                }) === 'tehty';
+            });
+        }
         const listotusLane = openFromLane && openOsasto === 'listotus';
         let upcoming = [];
         if (listotusLane) {
@@ -448,7 +543,7 @@
             : (typeof getMitatItemBlockGroups === 'function'
                 ? getMitatItemBlockGroups(jobNumber, ordered, blocks, itemBlocks)
                 : [{ id: null, name: null, shipDate: '', items: ordered }]);
-        const progressNames = (cartKey || checkpointOsasto === 'maalattu' || checkpointOsasto === 'sahattu' || listotusLane) ? ordered : names;
+        const progressNames = (cartKey || checkpointOsasto === 'maalattu' || checkpointOsasto === 'sahattu' || checkpointOsasto === 'tehty' || listotusLane) ? ordered : names;
         const doneCount = progressNames.filter((name) => done[jobNumber + '-' + name]).length;
 
         const card = element('div', 'mitat-job-section');
@@ -468,6 +563,7 @@
             progressRing(doneCount, progressNames.length)
         );
         if (checkpointOsasto === 'sahattu') row.appendChild(karryPickActions(jobNumber));
+        if (checkpointOsasto === 'tehty') row.appendChild(packingPickActions(jobNumber));
         header.appendChild(row);
         const list = element('div', 'mitat-job-items');
         if (!ordered.length) {
@@ -475,7 +571,9 @@
                 ? 'Ei listotuksen tuotteita.'
                 : (checkpointOsasto === 'maalattu'
                     ? 'Ei maalattavia tuotteita.'
-                    : (checkpointOsasto === 'sahattu' ? 'Ei sahan jonon tuotteita.' : 'Työllä ei ole tuotteita.'));
+                    : (checkpointOsasto === 'sahattu'
+                        ? 'Ei sahan jonon tuotteita.'
+                        : (checkpointOsasto === 'tehty' ? 'Ei tehtyjä tuotteita.' : 'Työllä ei ole tuotteita.')));
             list.appendChild(element('p', 'tk-dialog-empty', emptyText));
         } else {
             groups.forEach((group) => {
@@ -691,6 +789,89 @@
         return wrap;
     }
 
+    function clearPackingPick() {
+        packingPickJob = '';
+        packingPickItems.clear();
+    }
+
+    function toggleChainPackingMode(jobNumber) {
+        const id = String(jobNumber);
+        if (packingPickJob === id) {
+            clearPackingPick();
+        } else {
+            packingPickJob = id;
+            packingPickItems.clear();
+        }
+        paintDialog();
+    }
+
+    function toggleChainPackingItem(jobNumber, itemName) {
+        const checkKey = jobNumber + '-' + itemName;
+        if (!readMap('doneMitat')[checkKey] || readMap('packedMitat')[checkKey]) {
+            if (typeof showToast === 'function') showToast('Merkitse tuote ensin tehdyksi ennen pakkausta.', 'warning');
+            return;
+        }
+        const itemKey = jobNumber + '||' + itemName;
+        if (packingPickItems.has(itemKey)) packingPickItems.delete(itemKey);
+        else packingPickItems.add(itemKey);
+        paintDialog();
+    }
+
+    async function commitChainPacking(jobNumber) {
+        const prefix = String(jobNumber) + '||';
+        const selected = [...packingPickItems]
+            .filter((key) => key.startsWith(prefix))
+            .map((key) => key.slice(prefix.length));
+        if (!selected.length) {
+            if (typeof showToast === 'function') showToast('Valitse vähintään yksi ovi pakkausluetteloon.', 'warning');
+            return;
+        }
+        if (typeof downloadPackingListForItems !== 'function') return;
+        const saved = await downloadPackingListForItems(jobNumber, selected);
+        if (!saved) return;
+        clearPackingPick();
+        refresh();
+    }
+
+    function packingPickButton(jobNumber, itemName) {
+        const selected = packingPickItems.has(jobNumber + '||' + itemName);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = selected ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-primary';
+        button.textContent = selected ? 'Valittu' : 'Valitse';
+        button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            toggleChainPackingItem(jobNumber, itemName);
+        });
+        return button;
+    }
+
+    function packingPickActions(jobNumber) {
+        const active = packingPickJob === String(jobNumber);
+        const wrap = element('div', 'd-flex align-items-center gap-2');
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = active ? 'btn btn-sm btn-success' : 'btn btn-sm btn-primary';
+        pick.textContent = active ? '✅ Pakkausluettelo-tila päällä' : '📦 Tee pakkausluettelo';
+        pick.addEventListener('click', (event) => {
+            event.stopPropagation();
+            toggleChainPackingMode(jobNumber);
+        });
+        wrap.appendChild(pick);
+        if (active) {
+            const commit = document.createElement('button');
+            commit.type = 'button';
+            commit.className = 'btn btn-sm btn-warning';
+            commit.textContent = 'Lataa pakkausluettelo';
+            commit.addEventListener('click', (event) => {
+                event.stopPropagation();
+                commitChainPacking(jobNumber);
+            });
+            wrap.appendChild(commit);
+        }
+        return wrap;
+    }
+
     function holdOsasto(osasto) {
         if (!holdingOsasto) {
             heldOsasto = localStorage.getItem('kokoonpanijaOsasto');
@@ -778,6 +959,7 @@
             openCheckpoint = '';
             fullscreen = false;
             clearKarryPick();
+            clearPackingPick();
             showUpcoming = false;
             dialogEl.classList.remove('is-fullscreen');
             releaseOsasto();
@@ -799,6 +981,7 @@
         openFromLane = !!fromLane;
         openCheckpoint = fromLane ? '' : String(checkpointOsasto || '');
         if (openCheckpoint !== 'sahattu' || karryPickJob !== String(jobNumber)) clearKarryPick();
+        if (openCheckpoint !== 'tehty' || packingPickJob !== String(jobNumber)) clearPackingPick();
         fullscreen = false;
         releaseOsasto();
         if (openFromLane) holdOsasto(openOsasto);
@@ -824,7 +1007,7 @@
         head.appendChild(row);
         const list = element('div', 'tk-queue-list');
         const dragKind = stage === 'hitsaus' ? 'hitsaus' : (stage === 'listotus' ? 'listotus' : '');
-        const checkpoint = stage === 'maalaus' ? 'maalattu' : (stage === 'saha' ? 'sahattu' : '');
+        const checkpoint = stage === 'maalaus' ? 'maalattu' : (stage === 'saha' ? 'sahattu' : (stage === 'tehty' ? 'tehty' : ''));
         items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip', osasto, false, dragKind, '', checkpoint)));
         if (!items.length) list.appendChild(element('p', 'tk-queue-empty', 'Tyhjä'));
         if (listOsasto || openPaketit) {

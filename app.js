@@ -17167,6 +17167,31 @@ async function downloadPackingList(jobNumber) {
     }
 }
 
+async function downloadPackingListForItems(jobNumber, itemNames) {
+    const names = (Array.isArray(itemNames) ? itemNames : []).map((name) => String(name || '')).filter(Boolean);
+    if (!names.length) {
+        showToast('Valitse vähintään yksi ovi pakkausluetteloon.', 'warning');
+        return false;
+    }
+    const packedBefore = readJsonMap('packedMitat');
+    isPackingListMode = true;
+    selectedPackingJobNumber = jobNumber;
+    selectedPackingItems = {};
+    names.forEach((itemName) => {
+        selectedPackingItems[`${jobNumber}||${itemName}`] = true;
+    });
+    try {
+        await downloadPackingList(jobNumber);
+    } finally {
+        clearPackingListMode();
+    }
+    const packedAfter = readJsonMap('packedMitat');
+    return names.some((itemName) => {
+        const key = `${jobNumber}-${itemName}`;
+        return !!packedAfter[key] && !packedBefore[key];
+    });
+}
+
 function cloneMitatItem(jobNumber, itemName, btn) {
     const menu = btn.closest('.dropdown-menu');
     const countInput = menu?.querySelector('.clone-count-input');
@@ -18682,6 +18707,7 @@ function toggleMittatDone(checkKey, jobNumber, checkboxElement, stageEl) {
     }
     const isKoe = isKuormaKoeJob(jobNumber);
     const matchedBefore = isKoe ? koeItemMatchesFilter(jobNumber, itemName) : null;
+    const unpackedPacked = !isDone && !!packedMitat[checkKey];
     if (isDone) {
         doneMitat[checkKey] = true;
         if (!isKuormaKoeJob(jobNumber)) recordLapivientiEvent(checkKey, jobNumber, item);
@@ -18697,6 +18723,7 @@ function toggleMittatDone(checkKey, jobNumber, checkboxElement, stageEl) {
     localStorage.setItem('packedMitat', JSON.stringify(packedMitat));
     localStorage.setItem('packedPackageNumbers', JSON.stringify(packedPackageNumbers));
     localStorage.setItem('hiddenMitatItems', JSON.stringify(hiddenMitatItems));
+    if (isKoe && unpackedPacked) void syncKoePaketitIndexFromLocal(jobNumber);
     dualWriteMitatState(jobNumber);
 
     // Update checkbox UI in-place so open panels don't collapse
