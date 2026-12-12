@@ -12787,6 +12787,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         const isBlockSelectedForJob = isBlockAssignMode && selectedBlockJobNumber === jobNumber;
 
         html += `<div class="mitat-job-section" data-job-number="${encodeURIComponent(jobNumber)}">`;
+        html += `<div class="mitat-job-sticky">`;
         html += `<div class="mitat-job-header" onclick="toggleJobDetails('${jobId}')" role="button" tabindex="0" aria-expanded="false" aria-controls="${jobId}" aria-label="Avaa/sulje työ ${jobNumber}">`;
         html += `<div class="d-flex align-items-center gap-2 flex-wrap">`;
         html += `<div class="mitat-job-heading">`;
@@ -12904,9 +12905,6 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         html += `<span class="mitat-job-expand-btn"><span class="mitat-toggle-icon${isSearchExpanded ? ' rotated' : ''}" id="${jobId}-icon">${isSearchExpanded ? '▲' : '▼'}</span></span>`;
         html += `</div>`;
         html += `</div>`;
-        
-        // Job items container (auto-expanded when searching)
-        html += `<div class="mitat-job-items" id="${jobId}" style="${isSearchExpanded ? '' : 'display: none;'}">`;
 
         const isPackingSelectedForJob = isPackingListMode && selectedPackingJobNumber === jobNumber;
         const isLasilistaSelectedForJob = isLasilistaPdfMode && selectedLasilistaPdfJobNumber === jobNumber;
@@ -12954,6 +12952,10 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             }
             html += `</div>`;
         }
+        html += `</div>`;
+
+        // Job items container (auto-expanded when searching)
+        html += `<div class="mitat-job-items" id="${jobId}" style="${isSearchExpanded ? '' : 'display: none;'}">`;
 
         if (visibleItemNames.length === 0) {
             const emptyMsg = searchVisibleNames.length > 0
@@ -13748,12 +13750,67 @@ function bindMitatSplitHandle() {
     });
 }
 
+function readMitatSectionJobNumber(section) {
+    if (!section) return '';
+    try {
+        return decodeURIComponent(section.dataset.jobNumber || '');
+    } catch (error) {
+        return section.dataset.jobNumber || '';
+    }
+}
+
+function captureMitatPanelAnchor(panel) {
+    const section = panel.querySelector('.mitat-job-section');
+    if (!section) return null;
+    const sticky = section.querySelector('.mitat-job-sticky');
+    const stickyBottom = sticky
+        ? sticky.getBoundingClientRect().bottom
+        : panel.getBoundingClientRect().top;
+    let itemId = '';
+    let offset = 0;
+    const rows = section.querySelectorAll('.mitat-item-section');
+    for (let i = 0; i < rows.length; i += 1) {
+        const rect = rows[i].getBoundingClientRect();
+        if (rect.bottom <= stickyBottom + 0.5) continue;
+        const header = rows[i].querySelector('.mitat-item-header');
+        itemId = header ? (header.getAttribute('aria-controls') || '') : '';
+        offset = rect.top - stickyBottom;
+        break;
+    }
+    return {
+        jobNumber: readMitatSectionJobNumber(section),
+        scrollTop: panel.scrollTop,
+        itemId,
+        offset
+    };
+}
+
+function restoreMitatPanelAnchor(panel, anchor) {
+    if (!anchor) return;
+    const section = panel.querySelector('.mitat-job-section');
+    const shownJob = readMitatSectionJobNumber(section);
+    if (!shownJob || shownJob !== anchor.jobNumber || shownJob !== String(selectedMitatJobNumber ?? '')) return;
+
+    const item = anchor.itemId ? document.getElementById(anchor.itemId) : null;
+    const row = item ? item.closest('.mitat-item-section') : null;
+    if (row && panel.contains(row)) {
+        const sticky = section.querySelector('.mitat-job-sticky');
+        const stickyBottom = sticky
+            ? sticky.getBoundingClientRect().bottom
+            : panel.getBoundingClientRect().top;
+        panel.scrollTop += row.getBoundingClientRect().top - stickyBottom - anchor.offset;
+        return;
+    }
+    panel.scrollTop = anchor.scrollTop;
+}
+
 function setupMitatSplitLayout() {
     const container = document.getElementById('mittatContainer');
     const sidebar = document.getElementById('mitatJobSidebar');
     const panel = document.getElementById('mitatJobPanel');
     if (!container || !sidebar || !panel) return;
     applyMitatSidebarWidth(readMitatSidebarWidth(), false);
+    const panelAnchor = captureMitatPanelAnchor(panel);
 
     const jobSections = Array.from(container.querySelectorAll('.mitat-job-section'));
     if (jobSections.length === 0) return;
@@ -13828,6 +13885,7 @@ function setupMitatSplitLayout() {
 
     syncMitatFullscreenDom();
     restorePendingMitatViewMenu();
+    restoreMitatPanelAnchor(panel, panelAnchor);
 }
 
 function selectMitatJob(jobNumber) {
@@ -18220,7 +18278,9 @@ function saveMittatNote() {
 function toggleJobDetails(jobId) {
     const jobItemsElement = document.getElementById(jobId);
     const iconElement = document.getElementById(`${jobId}-icon`);
-    const headerElement = jobItemsElement ? jobItemsElement.previousElementSibling : null;
+    const headerElement = jobItemsElement
+        ? jobItemsElement.closest('.mitat-job-section')?.querySelector('.mitat-job-header')
+        : null;
 
     const isOpening = jobItemsElement.style.display === 'none';
     jobItemsElement.style.display = isOpening ? 'block' : 'none';

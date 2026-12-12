@@ -2643,11 +2643,32 @@ body.mitat-split-dragging {
     height: 100%;
     padding-left: 16px;
     overflow-y: auto;
+    overflow-anchor: none;
     overscroll-behavior: contain;
 }
 
 .mitat-job-panel .mitat-job-section {
     margin-bottom: 0;
+    padding-top: 0;
+}
+
+.mitat-job-panel .mitat-job-sticky {
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    margin: 0 -8px 0;
+    padding-bottom: 8px;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-light);
+    border-radius: 14px 14px 0 0;
+}
+
+.mitat-job-panel .mitat-job-sticky .mitat-job-header {
+    margin: 0;
+}
+
+.mitat-job-panel .mitat-job-sticky .mitat-job-quick-actions {
+    margin: 0 8px;
 }
 
 .mitat-fullscreen-root {
@@ -6295,11 +6316,36 @@ button.kk-move-day {
 
 .tk-dialog-body {
     overflow: auto;
-    padding: 8px 12px 16px;
+    padding: 0 12px 16px;
 }
 
 .tk-dialog .mitat-job-section {
     margin-bottom: 0;
+    padding-top: 0;
+}
+
+.tk-dialog .mitat-job-section > .mitat-job-header,
+.tk-dialog .mitat-job-sticky {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-light);
+}
+
+.tk-dialog .mitat-job-section > .mitat-job-header {
+    margin: 0 -8px 8px;
+}
+
+.tk-dialog .mitat-job-sticky {
+    margin: 0 -8px 0;
+    padding-bottom: 8px;
+}
+
+.tk-dialog .mitat-job-sticky .mitat-job-header {
+    position: static;
+    margin: 0;
+    border-bottom: 0;
 }
 
 .tk-dialog .mitat-job-header {
@@ -6310,8 +6356,9 @@ button.kk-move-day {
     cursor: default;
 }
 
+.tk-dialog .mitat-job-header:hover,
 .tk-dialog:not(.is-fullscreen) .mitat-job-header:hover {
-    background-color: transparent;
+    background-color: var(--bg-secondary);
 }
 
 .tk-dialog-table {
