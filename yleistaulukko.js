@@ -57,6 +57,11 @@
         return node;
     }
 
+    function cartText(value) {
+        const number = String(value || '').trim();
+        return number ? 'K' + number : '';
+    }
+
     function stageTone(doneCount, total) {
         if (!total || doneCount <= 0) return 'white';
         if (doneCount >= total) return 'green';
@@ -194,15 +199,28 @@
             const names = Object.keys(items).sort((a, b) => a.localeCompare(b, 'fi', { numeric: true, sensitivity: 'base' }));
             if (!names.length) return;
             const meta = sheet[jobNumber] && typeof sheet[jobNumber] === 'object' ? sheet[jobNumber] : {};
+            const welderByCart = new Map();
+            function welderForCart(cart) {
+                const number = String(cart || '').trim();
+                if (!number) return '';
+                if (welderByCart.has(number)) return welderByCart.get(number);
+                const holder = typeof hitsausKarryHolder === 'function' ? hitsausKarryHolder(jobNumber, number) : null;
+                const name = holder && holder.name ? String(holder.name) : '';
+                welderByCart.set(number, name);
+                return name;
+            }
             const products = names.map((name) => {
                 const key = jobNumber + '-' + name;
                 const item = items[name] || {};
                 const units = typeof parseItemUnitCount === 'function' ? parseItemUnitCount(item) : null;
                 const isPacked = !!packed[key];
+                const cartNumber = String(karryt[key] || '').trim();
                 return {
                     name: String(name),
                     units: units,
                     color: String(item.lasilistaColor || '').trim(),
+                    cart: cartText(cartNumber),
+                    hitsaaja: welderForCart(cartNumber),
                     sahattu: !!sahattu[key],
                     hitsattu: !!hitsattu[key],
                     maalattu: !!maalattu[key],
@@ -243,7 +261,7 @@
                     pakattu: stageTone(packedCount, total)
                 },
                 packedLabel: packedCount === total ? latestPackedLabel(products) : '',
-                cartLabel: cartNumbers.join(', '),
+                cartLabel: cartNumbers.map(cartText).join(', '),
                 products: products,
                 groups: blockGroups(jobNumber, names, products, jobBlocks, itemBlocks)
             });
@@ -599,8 +617,8 @@
         row.appendChild(textCell(''));
         row.appendChild(textCell('1', 'yt-number'));
         row.appendChild(textCell(product.units == null ? '' : product.units, 'yt-number'));
-        row.appendChild(productStage(product.sahattu));
-        row.appendChild(productStage(product.hitsattu));
+        row.appendChild(productStage(product.sahattu, product.cart));
+        row.appendChild(productStage(product.hitsattu, product.hitsaaja));
         row.appendChild(productStage(product.maalattu, product.color));
         row.appendChild(productStage(product.tehty));
         row.appendChild(productStage(product.tehty));
