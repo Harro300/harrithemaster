@@ -35,22 +35,13 @@ Sovellus on nyt valmis käyttämään Firebasea! Sinun tarvitsee vain tehdä muu
 
 ### 3. Luo käyttäjät
 
-Luo kaksi käyttäjää Authentication-välilehdellä:
+Luo käyttäjät Authentication-välilehdellä. Älä kirjaa sähköposteja tai salasanoja tähän tiedostoon.
 
-#### Normaalikäyttäjä:
-- **Email**: `soma@terasovi.local`
-- **Password**: `Soma<3`
-
-#### Admin-käyttäjä:
-- **Email**: `admin@terasovi.local`
-- **Password**: `HarriTheMaster`
-
-**Ohjeet:**
 1. Authentication → Users-välilehti
 2. Klikkaa **Add user**
 3. Syötä email ja password
 4. Klikkaa **Add user**
-5. Toista toiselle käyttäjälle
+5. Toista jokaiselle käyttäjälle
 
 ### 4. Firestore Security Rules
 
@@ -65,7 +56,7 @@ service cloud.firestore {
     // Helper function: onko käyttäjä admin
     function isAdmin() {
       return request.auth != null && 
-             request.auth.token.email == 'admin@terasovi.local';
+             request.auth.token.email == 'admin@example.com';
     }
     
     // Helper function: onko käyttäjä kirjautunut
@@ -105,7 +96,7 @@ Nyt sovelluksesi on täysin toiminnallinen Firebasen kanssa!
    ✅ Firebase-funktiot viety window.firebase-objektiin
    ```
 
-4. Kirjaudu sisään salasanalla `Soma<3` tai `HarriTheMaster`
+4. Kirjaudu sisään Consolessa luodulla tunnuksella
 5. Synkronointistatus pitäisi näyttää: 🟢 Online
 6. Tallenna esiasetus → pitäisi näkyä "Esiasetus tallennettu!" -ilmoitus
 7. Avaa sovellus toisessa välilehdessä tai selaimessa
@@ -119,7 +110,7 @@ Nyt sovelluksesi on täysin toiminnallinen Firebasen kanssa!
 - Ei tarvitse päivittää sivua (F5)
 
 ### Admin-oikeudet
-- Vain `admin@terasovi.local` voi poistaa esiasetuksia
+- Vain admin-käyttäjä voi poistaa esiasetuksia
 - Muut käyttäjät voivat vain tallentaa ja katsella
 
 ### Offline-tuki
@@ -144,7 +135,7 @@ Nyt sovelluksesi on täysin toiminnallinen Firebasen kanssa!
   settings: { gapOption: 8, paneCount: 1 },
   paneHeights: [800],
   message: "Kohde A",
-  createdBy: "soma@terasovi.local",
+  createdBy: "user@example.com",
   createdAt: Timestamp,
   updatedAt: Timestamp
 }

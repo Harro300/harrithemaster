@@ -2,51 +2,85 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Presets collection - kaikki kirjautuneet voivat lukea, vain adminit kirjoittaa
-    match /presets/{presetId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.token.email in [
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isStaff() {
+      return isAuthenticated() && request.auth.token.email in [
+        'admin01@teras.local',
+        'admin02@teras.local',
         'admin@teras.fi',
-        'admin@terasovi.local',
+        'ari@teras.fi',
+        'arttu@teras.fi',
+        'koordinaattori@teras.fi',
+        'listotus@teras.fi',
+        'localhost@teras.fi',
+        'logistiikka@teras.fi',
+        'maalaamo@teras.fi',
+        'mika@teras.fi',
+        'risto@teras.fi',
+        'user01@teras.local',
+        'user02@teras.local',
+        'user03@teras.local',
+        'varasto@teras.fi',
+        'vesa@teras.fi'
+      ];
+    }
+
+    function isAdmin() {
+      return isStaff() && request.auth.token.email in [
+        'admin@teras.fi',
         'admin01@teras.local',
         'admin02@teras.local'
       ];
     }
-    
-    // Checked states - kaikki kirjautuneet voivat lukea ja kirjoittaa
-    match /checkedStates/{document=**} {
-      allow read, write: if request.auth != null;
-    }
-    
-    // Formula sets collection - KAIKKI KIRJAUTUNEET VOIVAT LUKEA JA KIRJOITTAA
-    match /formulaSets/{formulaSetId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null 
-                    && request.resource.data.createdBy == request.auth.token.email;
-      allow update, delete: if request.auth != null;
+
+    // Presets - henkilöstö lukee, vain admin kirjoittaa
+    match /presets/{presetId} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
     }
 
-    // Mitat state - reaaliaikainen Mitat-sivu
+    // Checked states - henkilöstö lukee ja kirjoittaa
+    match /checkedStates/{document=**} {
+      allow read, write: if isStaff();
+    }
+
+    // Formula sets - henkilöstö lukee, luoja luo, henkilöstö päivittää, vain admin poistaa
+    match /formulaSets/{formulaSetId} {
+      allow read: if isStaff();
+      allow create: if isStaff()
+                    && request.resource.data.createdBy == request.auth.token.email;
+      allow update: if isStaff();
+      allow delete: if isAdmin();
+    }
+
+    // Mitat state - henkilöstö lukee, luo ja päivittää, vain admin poistaa.
     // Dokumentit: inputs, paketitIndex, kokoonpanijat, maaliVarasto, lasilistaVarasto, lapivienti,
     // job_{encodeURIComponent(työnumero)} (status active | packed).
     // global on vanha blob-vara; sovellus ei lue/kirjoita sitä.
     // maaliVarastolla, lasilistaVarastolla ja lapiviennillä ei ole status-kenttää, joten active-kysely ei poimi niitä.
     match /mitatState/{document=**} {
-      allow read, write: if request.auth != null;
+      allow read: if isStaff();
+      allow create, update: if isStaff();
+      allow delete: if isAdmin();
     }
 
-    // Koetyöt ja kuormatestauksen asetukset. Ei kuulu mitatState-active-kyselyyn.
+    // Koetyöt, kuorma-asetukset, kapasiteetti ja ajoitus.
+    // Henkilöstö lukee, luo ja päivittää, vain admin poistaa.
     // Dokumentit: job_{id}, asetukset, kapasiteetti, ajoitus, paketitIndex.
     // paketitIndex ei kuulu mitatState/paketitIndex-listaan.
     match /koeTyot/{document=**} {
-      allow read, write: if request.auth != null;
+      allow read: if isStaff();
+      allow create, update: if isStaff();
+      allow delete: if isAdmin();
     }
-    
-    // Deny all other access by default
+
+    // Kaikki muu estetty
     match /{document=**} {
       allow read, write: if false;
     }
   }
 }
-
