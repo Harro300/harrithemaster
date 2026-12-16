@@ -2526,9 +2526,11 @@ function enterAuthenticatedApp() {
         const verkkoToggle = document.getElementById('verkkoToggle');
         if (verkkoToggle) verkkoToggle.checked = false;
         updateCalculatorButtonVisibility();
+        syncManualBulkUi();
 
         console.log('🔵 Valitaan default-laskuri...');
         selectCalculator('janisol-pariovi');
+        syncArkTiedostoButton();
     }
 
     showToast(`Tervetuloa${isAdmin ? ' Admin' : ''}!`, 'success');
@@ -3539,6 +3541,7 @@ function switchView(view, options) {
 
     if (view === 'laskin') {
         if (calculatorScreen) calculatorScreen.classList.remove('d-none');
+        syncArkTiedostoButton();
     } else if (view === 'mitat') {
         if (mittatView) mittatView.classList.remove('d-none');
         loadMittatView();
@@ -4123,6 +4126,7 @@ function calculate() {
         if (pystypaneliEnabled) html += `<div class="row">${buildPystypaneliResultsHtml()}</div>`;
         document.getElementById('results').innerHTML = html;
         updateKuormaButton();
+        refreshManualBulkUnitSuggestion();
         return;
     }
     
@@ -4239,6 +4243,7 @@ function calculate() {
     } else {
         displayResults(results);
     }
+    refreshManualBulkUnitSuggestion();
 }
 
 function getGapFormulaSuffix() {
@@ -5079,7 +5084,381 @@ function currentKuormaParts() {
     return history.length ? history : [current];
 }
 
+let arkTiedostoRows = [];
+let arkTiedostoOpenJob = null;
+let arkTiedostoQuery = '';
+
+function hideArkModal(id) {
+    const modalEl = document.getElementById(id);
+    if (!modalEl || !window.bootstrap || !bootstrap.Modal) return;
+    const modal = bootstrap.Modal.getInstance(modalEl);
+    if (modal) modal.hide();
+}
+
+function closeArkTiedostoModal() {
+    hideArkModal('arkTiedostoModal');
+    hideArkModal('arkTiedostoListaModal');
+}
+
+function syncArkTiedostoButton() {
+    const button = document.getElementById('btnArkTiedosto');
+    if (!button) return;
+    const shown = isKuormaShownInProduction();
+    button.hidden = !shown;
+    if (!shown) closeArkTiedostoModal();
+}
+
+function bindArkSkanneriRefresh() {
+    const scanner = document.getElementById('arkTiedostoModal');
+    if (!scanner || scanner.dataset.arkListRefresh === '1') return;
+    scanner.dataset.arkListRefresh = '1';
+    scanner.addEventListener('hidden.bs.modal', () => {
+        const list = document.getElementById('arkTiedostoListaModal');
+        if (!list || !list.classList.contains('show')) return;
+        loadArkTiedostoLista();
+    });
+}
+
+function openArkTiedosto() {
+    if (!isKuormaShownInProduction()) return;
+    const modalEl = document.getElementById('arkTiedostoListaModal');
+    if (!modalEl || !window.bootstrap || !bootstrap.Modal) return;
+    const search = document.getElementById('arkTiedostoHaku');
+    if (search) search.value = '';
+    arkTiedostoQuery = '';
+    arkTiedostoOpenJob = null;
+    bindArkSkanneriRefresh();
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    loadArkTiedostoLista();
+}
+
+function openArkSkanneri() {
+    if (!isKuormaShownInProduction()) return;
+    const modalEl = document.getElementById('arkTiedostoModal');
+    if (!modalEl || !window.bootstrap || !bootstrap.Modal) return;
+    bindArkSkanneriRefresh();
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+
+function onArkTiedostoSearch(event) {
+    arkTiedostoQuery = event && event.target ? event.target.value : '';
+    renderArkTiedostoLista();
+}
+
+function renderArkTiedostoLista() {
+    const host = document.getElementById('arkTiedostoLista');
+    if (!host) return;
+    const query = arkTiedostoQuery.trim().toLocaleLowerCase('fi');
+    const rows = arkTiedostoRows.filter((row) => {
+        return !query || row.jobNumber.toLocaleLowerCase('fi').includes(query);
+    });
+    host.replaceChildren();
+    if (!arkTiedostoRows.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-muted mb-0';
+        empty.textContent = 'Ei ARK-tiedostoja.';
+        host.appendChild(empty);
+        return;
+    }
+    if (!rows.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-muted mb-0';
+        empty.textContent = 'Ei osumia.';
+        host.appendChild(empty);
+        return;
+    }
+    rows.forEach((row) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'list-group-item list-group-item-action text-start';
+        const title = document.createElement('strong');
+        title.textContent = row.jobNumber;
+        button.appendChild(title);
+        if (arkTiedostoOpenJob === row.jobNumber) {
+            const list = document.createElement('ul');
+            list.className = 'mb-0 mt-2';
+            const names = row.products.length ? row.products : [];
+            if (!names.length) {
+                const item = document.createElement('li');
+                item.className = 'text-muted';
+                item.textContent = 'Ei hyväksyttyjä tuotteita.';
+                list.appendChild(item);
+            } else {
+                names.forEach((product) => {
+                    const item = document.createElement('li');
+                    const drawingName = product.name || '';
+                    const gradusName = product.gradusName || '';
+                    item.textContent = gradusName && gradusName !== drawingName
+                        ? `${gradusName} (piirustus: ${drawingName})`
+                        : drawingName;
+                    list.appendChild(item);
+                });
+            }
+            button.appendChild(list);
+        }
+        button.addEventListener('click', () => {
+            arkTiedostoOpenJob = arkTiedostoOpenJob === row.jobNumber ? null : row.jobNumber;
+            renderArkTiedostoLista();
+        });
+        host.appendChild(button);
+    });
+}
+
+async function loadArkTiedostoLista() {
+    const host = document.getElementById('arkTiedostoLista');
+    const fb = window.firebase;
+    if (!host) return;
+    if (!fb || !fb.db || typeof fb.getDocs !== 'function' || typeof fb.collection !== 'function') {
+        host.replaceChildren();
+        const error = document.createElement('p');
+        error.className = 'text-muted mb-0';
+        error.textContent = 'ARK-tiedostoja ei voitu hakea.';
+        host.appendChild(error);
+        return;
+    }
+    host.replaceChildren();
+    const waiting = document.createElement('p');
+    waiting.className = 'text-muted mb-0';
+    waiting.textContent = 'Haetaan…';
+    host.appendChild(waiting);
+    try {
+        const snap = await fb.getDocs(fb.collection(fb.db, 'arkTiedostot'));
+        const rows = [];
+        snap.forEach((docSnap) => {
+            const data = docSnap.data() || {};
+            const jobNumber = String(data.jobNumber || '').trim();
+            if (!jobNumber) return;
+            const products = Array.isArray(data.products)
+                ? data.products.map((item) => ({
+                    name: String((item && item.name) || '').trim(),
+                    gradusName: String((item && item.gradusName) || '').trim()
+                })).filter((item) => item.name)
+                : [];
+            rows.push({ jobNumber, products });
+        });
+        rows.sort((a, b) => a.jobNumber.localeCompare(b.jobNumber, 'fi', { numeric: true }));
+        arkTiedostoRows = rows;
+        if (arkTiedostoOpenJob && !rows.some((row) => row.jobNumber === arkTiedostoOpenJob)) {
+            arkTiedostoOpenJob = null;
+        }
+        renderArkTiedostoLista();
+    } catch (error) {
+        console.error('ARK-tiedostojen haku epäonnistui:', error);
+        host.replaceChildren();
+        const failed = document.createElement('p');
+        failed.className = 'text-muted mb-0';
+        failed.textContent = 'ARK-tiedostoja ei voitu hakea.';
+        host.appendChild(failed);
+    }
+}
+
+const arkNameSuggestCache = new Map();
+
+function arkProductKey(product, index) {
+    const id = String((product && product.id) || '').trim();
+    return id || `legacy:${index}`;
+}
+
+async function fetchArkNameProducts(jobNumber) {
+    const job = String(jobNumber || '').trim();
+    if (!job) return [];
+    if (arkNameSuggestCache.has(job)) return arkNameSuggestCache.get(job);
+    const fb = window.firebase;
+    if (!fb || !fb.db || typeof fb.getDoc !== 'function' || typeof fb.doc !== 'function') return [];
+    try {
+        const snap = await fb.getDoc(fb.doc(fb.db, 'arkTiedostot', getTuotantoJobDocId(job)));
+        const raw = snap.exists() && Array.isArray((snap.data() || {}).products) ? snap.data().products : [];
+        const products = raw.map((item, index) => ({
+            key: arkProductKey(item, index),
+            name: String((item && item.name) || '').trim(),
+            gradusName: String((item && item.gradusName) || '').trim()
+        })).filter((item) => item.name);
+        arkNameSuggestCache.set(job, products);
+        return products;
+    } catch (error) {
+        console.error('ARK-tuotteiden haku epäonnistui:', error);
+        return [];
+    }
+}
+
+const arkNameSuggestLists = new Map();
+
+function renderArkNameSuggestions(listId, inputId, products, open) {
+    const host = document.getElementById(listId);
+    if (!host) return;
+    arkNameSuggestLists.set(listId, products);
+    host.replaceChildren();
+    const nameEl = document.getElementById(inputId);
+    const locked = !!(nameEl && nameEl.dataset.arkProductId);
+    if (!products.length || locked || !open) {
+        host.style.display = 'none';
+        return;
+    }
+    host.style.display = '';
+    products.forEach((product) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'list-group-item list-group-item-action py-1 px-2 small text-start';
+        button.textContent = product.name;
+        if (product.gradusName && product.gradusName !== product.name) {
+            const note = document.createElement('span');
+            note.className = 'text-muted';
+            note.textContent = ` · Gradus: ${product.gradusName}`;
+            button.appendChild(note);
+        }
+        button.addEventListener('click', () => {
+            const input = document.getElementById(inputId);
+            if (!input) return;
+            input.value = product.name;
+            input.dataset.arkProductId = product.key;
+            delete input.dataset.arkListDismissed;
+            host.style.display = 'none';
+            input.focus();
+        });
+        host.appendChild(button);
+    });
+}
+
+function showArkNameList(listId, inputId) {
+    const nameEl = document.getElementById(inputId);
+    if (nameEl && nameEl.dataset.arkProductId) return;
+    if (nameEl) delete nameEl.dataset.arkListDismissed;
+    renderArkNameSuggestions(listId, inputId, arkNameSuggestLists.get(listId) || [], true);
+}
+
+function readArkProductId(inputId) {
+    return document.getElementById(inputId)?.dataset.arkProductId || '';
+}
+
+function clearArkProductId(inputId) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    delete input.dataset.arkProductId;
+    delete input.dataset.arkListDismissed;
+}
+
+async function refreshArkNameSuggestions(jobInputId, listId, nameInputId) {
+    const jobEl = document.getElementById(jobInputId);
+    const nameEl = document.getElementById(nameInputId);
+    const job = jobEl ? jobEl.value.trim() : '';
+    if (nameEl && (nameEl.dataset.arkJob || '') !== job) {
+        delete nameEl.dataset.arkProductId;
+        delete nameEl.dataset.arkListDismissed;
+        nameEl.dataset.arkJob = job;
+    }
+    const products = job ? await fetchArkNameProducts(job) : [];
+    if ((document.getElementById(jobInputId)?.value.trim() || '') !== job) return;
+    const current = document.getElementById(nameInputId);
+    const locked = !!(current && current.dataset.arkProductId);
+    const dismissed = current && current.dataset.arkListDismissed === '1';
+    renderArkNameSuggestions(listId, nameInputId, products, !locked && !dismissed);
+}
+
+function bindArkNameSuggestionInputs() {
+    const pairs = [
+        ['manualBulkJobNumber', 'manualBulkArkNames', 'manualBulkItemName'],
+        ['scanJobNumber', 'scanArkNames', 'scanItemName']
+    ];
+    pairs.forEach(([jobId, listId, nameId]) => {
+        const jobEl = document.getElementById(jobId);
+        const nameEl = document.getElementById(nameId);
+        if (jobEl && jobEl.dataset.arkSuggestBound !== '1') {
+            jobEl.dataset.arkSuggestBound = '1';
+            const run = () => refreshArkNameSuggestions(jobId, listId, nameId);
+            jobEl.addEventListener('input', run);
+            jobEl.addEventListener('change', run);
+        }
+        if (nameEl && nameEl.dataset.arkNameBound !== '1') {
+            nameEl.dataset.arkNameBound = '1';
+            nameEl.dataset.arkListId = listId;
+            nameEl.addEventListener('focus', () => {
+                if (nameEl.dataset.arkProductId) return;
+                showArkNameList(listId, nameId);
+            });
+            nameEl.addEventListener('input', () => {
+                if (nameEl.value.trim()) return;
+                delete nameEl.dataset.arkProductId;
+                showArkNameList(listId, nameId);
+            });
+        }
+    });
+    if (document.documentElement.dataset.arkNameOutside === '1') return;
+    document.documentElement.dataset.arkNameOutside = '1';
+    document.addEventListener('click', (event) => {
+        pairs.forEach(([jobId, listId, nameId]) => {
+            const host = document.getElementById(listId);
+            const nameEl = document.getElementById(nameId);
+            if (!host || !nameEl || host.style.display === 'none') return;
+            if (host.contains(event.target) || event.target === nameEl) return;
+            nameEl.dataset.arkListDismissed = '1';
+            host.style.display = 'none';
+        });
+    });
+}
+
+async function linkArkGradusNames(links) {
+    const pending = (links || []).filter((link) => link && link.jobNumber && link.arkProductId && link.itemName);
+    if (!pending.length) return;
+    const fb = window.firebase;
+    if (!fb || !fb.db || typeof fb.getDoc !== 'function' || typeof fb.updateDoc !== 'function' || typeof fb.doc !== 'function') return;
+    const byJob = new Map();
+    pending.forEach((link) => {
+        if (!byJob.has(link.jobNumber)) byJob.set(link.jobNumber, []);
+        byJob.get(link.jobNumber).push(link);
+    });
+    for (const [jobNumber, jobLinks] of byJob) {
+        try {
+            const ref = fb.doc(fb.db, 'arkTiedostot', getTuotantoJobDocId(jobNumber));
+            const snap = await fb.getDoc(ref);
+            if (!snap.exists()) continue;
+            const products = Array.isArray((snap.data() || {}).products)
+                ? snap.data().products.map((item) => ({ ...item }))
+                : [];
+            let changed = false;
+            jobLinks.forEach((link) => {
+                let index = -1;
+                if (String(link.arkProductId).startsWith('legacy:')) {
+                    index = parseInt(link.arkProductId.slice(7), 10);
+                    if (!products[index]) index = -1;
+                } else {
+                    index = products.findIndex((item) => String(item.id || '') === link.arkProductId);
+                }
+                if (index < 0) return;
+                const product = products[index];
+                const drawingName = String(product.name || '').trim();
+                const savedNames = scanQueueSavedNames({ itemName: link.itemName, quantity: link.quantity });
+                const nameChanged = link.itemName !== drawingName;
+                const savedChanged = savedNames.some((name) => name !== drawingName);
+                if (!nameChanged && !savedChanged) return;
+                if (!product.id) product.id = `ark_${index}_${Math.random().toString(36).slice(2, 8)}`;
+                if (nameChanged) product.gradusName = link.itemName;
+                if (savedChanged) product.gradusNames = savedNames;
+                changed = true;
+            });
+            if (!changed) continue;
+            const user = fb.auth && fb.auth.currentUser;
+            await fb.updateDoc(ref, {
+                products,
+                updatedAt: fb.serverTimestamp(),
+                updatedBy: (user && user.email) || ''
+            });
+            arkNameSuggestCache.delete(jobNumber);
+        } catch (error) {
+            console.error('ARK-tuotenimen päivitys epäonnistui:', error);
+            showToast('Tuote siirtyi tuotantoon, mutta ARK-nimeä ei päivitetty.', 'warning');
+        }
+    }
+    refreshArkNameSuggestions('manualBulkJobNumber', 'manualBulkArkNames', 'manualBulkItemName');
+    refreshArkNameSuggestions('scanJobNumber', 'scanArkNames', 'scanItemName');
+}
+
+function saveArkTiedostoDraft(text) {
+    if (typeof text !== 'string') return;
+    localStorage.setItem('arkTiedostoDraft', text);
+}
+
 function updateKuormaButton() {
+    syncArkTiedostoButton();
     const button = document.getElementById('btnKuormaTulokset');
     const panel = document.getElementById('kuormaTulokset');
     if (!button || !panel) return;
@@ -5295,6 +5674,7 @@ function activateMergeMode() {
         mergeLiveCommitted = true;
         updateMergeFirstCard();
         displayMergedResults(frozenFirstResult.data);
+        refreshManualBulkUnitSuggestion();
         return;
     }
 
@@ -5324,6 +5704,7 @@ function activateMergeMode() {
 
     // Näytä ensimmäinen tulos sellaisenaan – odota käyttäjän syötteitä toiselle laskimelle
     displayMergedResults(frozenFirstResult.data);
+    refreshManualBulkUnitSuggestion();
 }
 
 function cancelMergeMode() {
@@ -19220,6 +19601,129 @@ function toggleScanner(enabled) {
     } else {
         calculate();
     }
+    syncManualBulkUi();
+}
+
+let manualBulkEnabled = localStorage.getItem('manualBulkEnabled') === 'true';
+
+function toggleManualBulk(enabled) {
+    manualBulkEnabled = !!enabled;
+    localStorage.setItem('manualBulkEnabled', manualBulkEnabled ? 'true' : 'false');
+    syncManualBulkUi();
+}
+
+function syncManualBulkUi() {
+    const active = manualBulkEnabled && !scannerEnabled;
+    const toggle = document.getElementById('manualBulkToggle');
+    if (toggle) toggle.checked = manualBulkEnabled;
+    const panel = document.getElementById('manualBulkPanel');
+    if (panel) panel.style.display = active ? '' : 'none';
+    const transferBtn = document.getElementById('btnTransferResults');
+    if (transferBtn) transferBtn.style.display = active ? 'none' : '';
+    bindArkNameSuggestionInputs();
+    syncManualBulkJobLock();
+    bindManualBulkUnitCountEdit();
+    if (active) refreshManualBulkUnitSuggestion();
+}
+
+let manualBulkUnitSignature = '';
+
+function bindManualBulkUnitCountEdit() {
+    const el = document.getElementById('manualBulkUnitCount');
+    if (!el || el.dataset.unitEditBound === '1') return;
+    el.dataset.unitEditBound = '1';
+    el.addEventListener('input', () => { el.dataset.userEdited = '1'; });
+}
+
+function refreshManualBulkUnitSuggestion() {
+    if (!manualBulkEnabled || scannerEnabled) return;
+    const el = document.getElementById('manualBulkUnitCount');
+    if (!el) return;
+    const parts = collectTransferUnitParts();
+    const sig = scanUnitPartsSignature(parts);
+    const compositionChanged = sig !== manualBulkUnitSignature;
+    if (el.dataset.userEdited === '1' && !compositionChanged) return;
+    manualBulkUnitSignature = sig;
+    if (compositionChanged) el.dataset.userEdited = '0';
+    el.value = suggestUnitCountFromParts(parts);
+}
+
+function syncManualBulkJobLock() {
+    const jobEl = document.getElementById('manualBulkJobNumber');
+    if (!jobEl) return;
+    const locked = !!scanBatchJobNumber && (scanTransferQueue.length > 0 || scanQueueBlocks.length > 0);
+    if (locked) jobEl.value = scanBatchJobNumber;
+    jobEl.readOnly = locked;
+    refreshArkNameSuggestions('manualBulkJobNumber', 'manualBulkArkNames', 'manualBulkItemName');
+}
+
+function addManualToQueue() {
+    if (!manualBulkEnabled || scannerEnabled) return;
+    if (scanBatchActive) {
+        showToast('Odota PDF-erän valmistumista ennen lisäystä.', 'warning');
+        return;
+    }
+    const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+    const jobNumber = scanBatchJobNumber || val('manualBulkJobNumber');
+    const itemName = val('manualBulkItemName');
+    const quantity = Math.max(1, Math.min(99, parseInt(val('manualBulkQuantity'), 10) || 1));
+    const unitCount = Math.max(1, Math.min(99, parseInt(val('manualBulkUnitCount'), 10) || 1));
+    const rawSize = val('manualBulkLasilistaSize');
+    const color = normalizeLasilistaColor(val('manualBulkColor') || '');
+    const isNoResultsTransferMode = isUmpioviNoResultsMode();
+
+    if (!jobNumber) {
+        showToast('Syötä työnumero ennen lisäystä.', 'warning');
+        return;
+    }
+    if (!itemName) {
+        showToast('Syötä oven / ikkunan nimi ennen lisäystä.', 'warning');
+        return;
+    }
+    if (!isNoResultsTransferMode && !rawSize) {
+        showToast('Valitse lasilistojen koko ennen lisäystä.', 'warning');
+        return;
+    }
+    const sections = document.getElementById('results')?.querySelectorAll('.result-section') || [];
+    if (sections.length === 0 && !isNoResultsTransferMode) {
+        showToast('Ei tuloksia jonoon. Syötä ensin mitat.', 'warning');
+        return;
+    }
+    if (isHashKoeJobNumber(jobNumber) && koeJobNumberTaken(jobNumber)) {
+        showToast('Tämä työnumero on jo käytössä. Koetyö tarvitsee uuden numeron.', 'warning');
+        return;
+    }
+
+    const lasilistaSize = rawSize === 'ei-lasilistaa' ? '' : rawSize;
+    const results = buildMittatResultsFromDom(lasilistaSize, color);
+    attachPystypaneliInputs(results.inputs);
+    results.unitCount = unitCount;
+    attachKuormaQuote(results);
+
+    if (!scanBatchJobNumber) scanBatchJobNumber = jobNumber;
+    const activeBlock = scanQueueBlocks.find(block => block.id === scanQueueActiveBlockId) || null;
+    scanTransferQueue.push({
+        id: scanQueueIdSeq++,
+        fileName: '',
+        jobNumber: scanBatchJobNumber,
+        itemName,
+        quantity,
+        lasilistaSize,
+        lasilistaColor: color,
+        calculator: results.calculator || currentCalculator,
+        results,
+        blockId: activeBlock ? activeBlock.id : null,
+        arkProductId: readArkProductId('manualBulkItemName')
+    });
+
+    const nameEl = document.getElementById('manualBulkItemName');
+    if (nameEl) nameEl.value = '';
+    clearArkProductId('manualBulkItemName');
+    showArkNameList('manualBulkArkNames', 'manualBulkItemName');
+    scanTransferQueueOpen = true;
+    renderScanTransferQueue();
+    const blockLabel = activeBlock ? ` (${activeBlock.name})` : '';
+    showToast(`Lisätty siirtojonoon: ${itemName}${blockLabel}`, 'success');
 }
 
 function poikkeamaNumber(value, fallback) {
@@ -19827,6 +20331,8 @@ function renderScanTransferQueue() {
         bulkBtn.style.display = canBulk ? '' : 'none';
         bulkBtn.textContent = n === 1 ? 'Siirrä 1 tuote Tuotantoon' : `Siirrä ${n} tuotetta Tuotantoon`;
     }
+    if (!n && !scanQueueBlocks.length && !scanBatchActive) scanBatchJobNumber = null;
+    syncManualBulkJobLock();
 }
 
 function openScanQueueBlocksModal() {
@@ -20194,7 +20700,8 @@ function acceptScanToQueue() {
         lasilistaColor: color,
         calculator: (results && results.calculator) || currentCalculator,
         results,
-        blockId: activeBlock ? activeBlock.id : null
+        blockId: activeBlock ? activeBlock.id : null,
+        arkProductId: readArkProductId('scanItemName')
     });
     resetScanMerge();
 
@@ -20275,6 +20782,7 @@ function bulkTransferScanQueue() {
     }
 
     let saved = 0;
+    const arkLinks = [];
     scanTransferQueue.forEach(entry => {
         const jobNumber = entry.jobNumber || scanBatchJobNumber;
         if (!jobNumber) return;
@@ -20286,6 +20794,14 @@ function bulkTransferScanQueue() {
             entry.results,
             { silentMerge: true }
         );
+        if (entry.arkProductId) {
+            arkLinks.push({
+                jobNumber,
+                arkProductId: entry.arkProductId,
+                itemName: entry.itemName,
+                quantity: entry.quantity
+            });
+        }
     });
 
     if (!saved) {
@@ -20301,6 +20817,7 @@ function bulkTransferScanQueue() {
     });
     dualWriteMitatState([...jobs]);
     syncMitatInputsToFirestore([...jobs]);
+    linkArkGradusNames(arkLinks);
     scanTransferQueue = [];
     scanQueueBlocks = [];
     scanQueueBlockDraft = [];
@@ -21213,12 +21730,14 @@ function showScanReview(parsed, canvas) {
         : Array.from({ length: _pc }, () => _ph);
     updateScanPaneInputs(_pc, _heights);
     setV('scanJobNumber', parsed.jobNumber);
+    clearArkProductId('scanItemName');
     setV('scanItemName', parsed.itemName);
     setV('scanQuantity', parsed.quantity || 1);
     setV('scanLasilistaSize', parsed.lasilistaSize);
     setV('scanColor', parsed.color);
 
     applyScanBatchJobLock(parsed.jobNumber);
+    refreshArkNameSuggestions('scanJobNumber', 'scanArkNames', 'scanItemName');
     updateScanBatchActions();
     renderScanTransferQueue();
 
@@ -21338,6 +21857,12 @@ function applyScanResult() {
     attachKuormaQuote(results);
 
     const saved = writeMittatItems(jobNumber, itemName, quantity, results, { silentMerge: false });
+    linkArkGradusNames([{
+        jobNumber,
+        arkProductId: readArkProductId('scanItemName'),
+        itemName,
+        quantity
+    }]);
     dualWriteMitatState(jobNumber);
     syncMitatInputsToFirestore(jobNumber);
     closeScanReview();

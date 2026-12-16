@@ -8,6 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="gradus-icon.svg?v=20260609R2">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="styles.css?v=20261212R3">
+    <link rel="stylesheet" href="ark-skanneri.css?v=20261215R2">
 </head>
 <body>
     <a href="#calculatorScreen" class="skip-link">Siirry sisältöön</a>
@@ -105,7 +106,10 @@
                             Verkkoseinä
                         </button>
                     </div>
-                    <button class="btn btn-info" onclick="openSettings()">⚙️ Asetukset</button>
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-info" id="btnArkTiedosto" hidden onclick="openArkTiedosto()">ARK-Tiedosto</button>
+                        <button class="btn btn-info" onclick="openSettings()">⚙️ Asetukset</button>
+                    </div>
                     </div>
                 </div>
             </div>
@@ -214,6 +218,61 @@
                         </div>
                     </div>
             </div>
+
+                <!-- Manuaalinen massasiirto: tuotantotiedot -->
+                <div id="manualBulkPanel" style="display:none;">
+                    <div class="row g-2 mt-1 pt-3 border-top">
+                        <div class="col-12 mb-1">
+                            <span class="text-uppercase fw-bold" style="font-size:0.75rem;color:var(--text-secondary)">Tuotantotiedot</span>
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <div class="mb-3">
+                                <label for="manualBulkJobNumber" class="form-label">Työnumero</label>
+                                <input type="text" class="form-control" id="manualBulkJobNumber" placeholder="esim. 197-25" autocomplete="off">
+                            </div>
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <div class="mb-3">
+                                <label for="manualBulkItemName" class="form-label">Oven / ikkunan nimi</label>
+                                <input type="text" class="form-control" id="manualBulkItemName" placeholder="esim. Terassin ovi" autocomplete="off">
+                                <div id="manualBulkArkNames" class="list-group mt-1" style="display:none;max-height:9rem;overflow:auto;"></div>
+                            </div>
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <div class="mb-3">
+                                <label for="manualBulkLasilistaSize" class="form-label">Lasilistojen koko</label>
+                                <select class="form-select" id="manualBulkLasilistaSize">
+                                    <option value="">Valitse koko</option>
+                                    <option value="ei-lasilistaa">Ei lasilistaa</option>
+                                    <option value="12x20">12x20</option>
+                                    <option value="15x20">15x20</option>
+                                    <option value="20x20">20x20</option>
+                                    <option value="25x20">25x20</option>
+                                    <option value="30x20">30x20</option>
+                                    <option value="35x20">35x20</option>
+                                    <option value="40x20">40x20</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <div class="mb-3">
+                                <label for="manualBulkColor" class="form-label">Väri (lasilista = sisäväri)</label>
+                                <input type="text" class="form-control" id="manualBulkColor" placeholder="esim. RAL 9006">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <label for="manualBulkQuantity" class="form-label mb-0 small">Määrä</label>
+                            <input type="number" class="form-control form-control-sm" id="manualBulkQuantity" min="1" max="99" value="1" style="max-width:70px;text-align:center;">
+                            <span class="small text-muted">kpl</span>
+                            <label for="manualBulkUnitCount" class="form-label mb-0 small ms-2">Yksiköt</label>
+                            <input type="number" class="form-control form-control-sm" id="manualBulkUnitCount" min="1" max="99" value="1" style="max-width:70px;text-align:center;">
+                            <span class="small text-muted">yksik.</span>
+                        </div>
+                        <button type="button" class="btn btn-success" onclick="addManualToQueue()">Lisää jonoon</button>
+                    </div>
+                </div>
 
                 <!-- PDF-skanneri (näkyy kun skanneri on päällä) -->
                 <div id="scannerPanel" style="display:none;">
@@ -433,7 +492,8 @@
                     <div class="col-md-6 col-lg-3">
                         <div class="mb-3">
                             <label for="scanItemName" class="form-label">Oven / ikkunan nimi</label>
-                            <input type="text" class="form-control" id="scanItemName" placeholder="esim. Terassin ovi">
+                            <input type="text" class="form-control" id="scanItemName" placeholder="esim. Terassin ovi" autocomplete="off">
+                            <div id="scanArkNames" class="list-group mt-1" style="display:none;max-height:9rem;overflow:auto;"></div>
                         </div>
                     </div>
                     <div class="col-md-6 col-lg-3">
@@ -509,7 +569,7 @@
                         <button class="btn btn-outline-secondary me-2" id="btnYhdistaMerge" onclick="activateMergeMode()" style="display:none">🔗 Yhdistä</button>
                         <button class="btn btn-warning me-2" id="btnPeruutaMerge" onclick="cancelMergeMode()" style="display:none">✕ Peruuta</button>
                         <button type="button" class="btn btn-outline-secondary me-2" id="btnKuormaTulokset" hidden aria-expanded="false" onclick="toggleKuormaTulokset()">Kuorma</button>
-                        <button class="btn btn-success" onclick="transferResults()">➡️ Siirrä</button>
+                        <button class="btn btn-success" id="btnTransferResults" onclick="transferResults()">➡️ Siirrä</button>
                     </div>
         </div>
                 <div id="kuormaTulokset" class="kk-load-preview" hidden></div>
@@ -808,6 +868,153 @@
         </div>
     </div>
 
+    <!-- ARK-tiedostojen lista -->
+    <div class="modal fade" id="arkTiedostoListaModal" tabindex="-1" aria-labelledby="arkTiedostoListaTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="arkTiedostoListaTitle">ARK-Tiedosto</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Sulje"></button>
+                </div>
+                <div class="modal-body">
+                    <label class="form-label" for="arkTiedostoHaku">Hae työnumeroa</label>
+                    <input type="search" class="form-control mb-3" id="arkTiedostoHaku" oninput="onArkTiedostoSearch(event)" autocomplete="off">
+                    <div id="arkTiedostoLista" class="list-group"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" onclick="openArkSkanneri()">ARK-Skanneri</button>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Sulje</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ARK-Tiedosto Modal -->
+    <div class="modal fade" id="arkTiedostoModal" tabindex="-1" aria-label="ARK-Tiedosto" aria-hidden="true">
+        <div class="modal-dialog modal-fullscreen">
+            <div class="modal-content">
+                <button type="button" class="arkScan-close" data-bs-dismiss="modal" aria-label="Sulje">×</button>
+                <div class="modal-body">
+                    <div class="arkScan-tausta" aria-hidden="true"></div>
+                    <div class="arkScan-screen">
+                        <div class="arkScan-studio">
+                            <div class="arkScan-sivupalsta">
+                                <header class="arkScan-otsake">
+                                    <div>
+                                        <span class="arkScan-kicker">Pohjapiirustus · PDF-skannaus</span>
+                                        <h1>ARK-Skannaus</h1>
+                                        <p>Etsi tuotekoodit piirustuksista, tarkista rajaukset ja hyväksy rivit.</p>
+                                    </div>
+                                    <div class="arkScan-otsake-merkit">
+                                        <span class="arkScan-merkki">Vektori-PDF</span>
+                                        <span class="arkScan-merkki">Paikallinen</span>
+                                        <span class="arkScan-merkki arkScan-merkki-heikko">testiversio</span>
+                                    </div>
+                                </header>
+                                <form class="arkScan-paneeli" autocomplete="off" onsubmit="return false;">
+                                    <section class="arkScan-osio">
+                                        <h2><span>01</span>Nimilista</h2>
+                                        <label class="arkScan-kentta" for="arkScanNameList">
+                                            Yksi tuotekoodi per rivi
+                                            <textarea id="arkScanNameList" rows="6" placeholder="SIKK2&#10;TLUO&#10;10x21" spellcheck="false"></textarea>
+                                        </label>
+                                    </section>
+                                    <section class="arkScan-osio">
+                                        <h2><span>02</span>Pohjapiirustukset</h2>
+                                        <div id="arkScanDropZone" class="arkScan-scanner-dropzone" role="button" tabindex="0" aria-label="Valitse PDF-tiedostot">
+                                            <input type="file" id="arkScanFileInput" accept="application/pdf,.pdf" multiple>
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M12 17v-6"/><path d="M9.5 13.5 12 11l2.5 2.5"/></svg>
+                                            <span class="arkScan-scanner-dropzone-title">Vedä PDF-tiedostot tähän</span>
+                                            <span class="arkScan-vihje">tai valitse tiedostot · tekstikerros luetaan, OCR:ää ei käytetä</span>
+                                        </div>
+                                        <div id="arkScanFileList" class="arkScan-scanner-file-list" style="display:none;"></div>
+                                    </section>
+                                    <div id="arkScanStatus" class="arkScan-scanner-status" style="display:none;">
+                                        <span class="arkScan-spinneri" aria-hidden="true"></span>
+                                        <span id="arkScanStatusText">Luetaan piirustusta…</span>
+                                        <div class="arkScan-edistyminen"><div id="arkScanProgress" class="arkScan-progress-bar" role="progressbar" style="width:0%"></div></div>
+                                    </div>
+                                    <div id="arkScanError" class="arkScan-virhe" style="display:none;"></div>
+                                    <div class="arkScan-toiminnot">
+                                        <button type="button" class="arkScan-nappi-paa" id="arkScanScanBtn">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4"/><path d="M16 4h4v4"/><path d="M4 16v4h4"/><path d="M16 20h4v-4"/><path d="M3 12h18"/></svg>
+                                            Skannaa
+                                        </button>
+                                        <div class="arkScan-toiminnot-rivi">
+                                            <button type="button" class="arkScan-nappi-haamu" id="arkScanClearBtn">Tyhjennä</button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <section id="arkScanReview" class="arkScan-paneeli arkScan-tarkistus" style="display:none;">
+                                    <div class="arkScan-tarkistus-otsake">
+                                        <h2 class="arkScan-tieto">Tarkistus</h2>
+                                        <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanCopyBtn">Kopioi rivit</button>
+                                    </div>
+                                    <span id="arkScanSummary" class="arkScan-kehys-vihje"></span>
+                                    <div id="arkScanPending">
+                                        <div class="arkScan-result-section-label">Käsittelemättä</div>
+                                        <div id="arkScanFoundList" class="arkScan-result-list"></div>
+                                    </div>
+                                    <div id="arkScanQueue">
+                                        <div class="arkScan-result-section-label">Hyväksytyt</div>
+                                        <div id="arkScanQueueList" class="arkScan-result-list"></div>
+                                        <div class="arkScan-toiminnot">
+                                            <button type="button" class="arkScan-nappi-paa arkScan-nappi-pieni" id="arkScanTransferBtn" hidden>Siirrä Gradukseen</button>
+                                        </div>
+                                    </div>
+                                    <div id="arkScanMissing">
+                                        <div class="arkScan-result-section-label">Ei löytynyt</div>
+                                        <div id="arkScanMissingList" class="arkScan-result-list"></div>
+                                    </div>
+                                </section>
+                            </div>
+                            <div class="arkScan-kehys-alue">
+                                <section id="arkScanPreview" class="arkScan-kehys arkScan-scan-pdf-preview" style="display: none;" aria-label="Skannattu piirustus">
+                                    <div class="arkScan-kehys-palkki">
+                                        <div class="arkScan-kehys-otsikko">
+                                            <span class="arkScan-tieto">Esikatselu</span>
+                                            <span id="arkScanPreviewTarget" class="arkScan-preview-status arkScan-is-ok">Esikatselu</span>
+                                        </div>
+                                        <div class="arkScan-kehys-napit">
+                                            <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanFocusBtn">Näytä osuma</button>
+                                            <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanResetBtn">Koko sivu</button>
+                                        </div>
+                                    </div>
+                                    <div id="arkScanPreviewHost" class="arkScan-scan-pdf-preview-host"></div>
+                                    <div class="arkScan-kehys-palkki arkScan-kehys-ala">
+                                        <div class="arkScan-preview-selection">
+                                            <span class="arkScan-kehys-vihje">Rajauksessa</span>
+                                            <strong id="arkScanCropText"></strong>
+                                        </div>
+                                        <div class="arkScan-kehys-napit">
+                                            <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanRestoreBtn">Palauta rajaus</button>
+                                            <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanPrevBtn">Edellinen</button>
+                                            <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanSkipBtn">Ohita</button>
+                                            <button type="button" class="arkScan-nappi-paa arkScan-nappi-pieni" id="arkScanAcceptBtn">
+                                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>
+                                                Hyväksy
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <p class="arkScan-preview-hint">Rulla zoomaa · vedä piirustusta siirtääksesi · siirrä punaista kehystä tai muuta kokoa kahvoista</p>
+                                </section>
+                                <section class="arkScan-kehys arkScan-kehys-tyhja" aria-hidden="true">
+                                    <div class="arkScan-kehys-palkki">
+                                        <span class="arkScan-tieto">Esikatselu</span>
+                                    </div>
+                                    <div class="arkScan-scan-pdf-preview-host arkScan-tyhja-host">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M4 10h7v10"/><path d="M11 4v3"/><path d="M15 10h5"/></svg>
+                                        <p>Lisää nimilista ja piirustukset, sitten skannaa.<br>Osumat avautuvat tähän tarkistettavaksi.</p>
+                                    </div>
+                                </section>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Settings Modal -->
     <div class="modal fade" id="settingsModal" tabindex="-1">
         <div class="modal-dialog">
@@ -833,6 +1040,16 @@
                             </div>
                         </div>
                         <div class="form-text">Kun päällä, Syötteet-kentät korvataan PDF-skannerilla. Lataa oven/ikkunan piirustus PDF:nä ja sovellus lukee mitat ja tuotantotiedot tarkistettavaksi.</div>
+                    </div>
+                    <hr>
+                    <div class="mb-1">
+                        <div class="d-flex align-items-center justify-content-between">
+                            <label class="form-label mb-0" for="manualBulkToggle">Massasiirto</label>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="manualBulkToggle" onchange="toggleManualBulk(this.checked)">
+                            </div>
+                        </div>
+                        <div class="form-text">Kun päällä, manuaalisen laskimen tuotteet kerätään siirtojonoon ja siirretään Tuotantoon kerralla. Työnumero lukittuu ensimmäisen tuotteen jälkeen.</div>
                     </div>
                     <hr>
                     <div class="mb-1">
@@ -4412,6 +4629,12 @@
         writeBatch,
         runTransaction
       } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-firestore.js";
+      import {
+        getStorage,
+        ref as storageRef,
+        uploadBytes,
+        deleteObject
+      } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-storage.js";
 
       // Firebase configuration
       const firebaseConfig = {
@@ -4429,6 +4652,7 @@
       const app = initializeApp(firebaseConfig);
       const auth = getAuth(app);
       const db = getFirestore(app);
+      const storage = getStorage(app);
       console.log("✅ Firebase alustettu onnistuneesti!");
 
       // Export to global scope for app.js
@@ -4437,6 +4661,7 @@
         app: app,
         auth: auth,
         db: db,
+        storage: storage,
         
         // Auth functions
         signIn: signInWithEmailAndPassword,
@@ -4460,7 +4685,12 @@
         orderBy: orderBy,
         serverTimestamp: serverTimestamp,
         writeBatch: writeBatch,
-        runTransaction: runTransaction
+        runTransaction: runTransaction,
+
+        // Storage
+        storageRef: storageRef,
+        uploadBytes: uploadBytes,
+        deleteObject: deleteObject
       };
 
       // Ilmoita kun Firebase on valmis
@@ -4481,7 +4711,9 @@
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.0/tesseract.min.js"></script>
 
-    <script src="app.js?v=20261212R2"></script>
+    <script src="floorplan-scanner.js?v=20261215R1"></script>
+    <script src="ark-skanneri.js?v=20261216R2"></script>
+    <script src="app.js?v=20261216R5"></script>
     <script src="kuorma-kapasiteetti.js?v=20261119R2"></script>
     <script src="yleistaulukko.js?v=20261213R3"></script>
     <script src="tuotantoketju.js?v=20261210R1"></script>

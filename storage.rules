@@ -1,0 +1,36 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isStaff() {
+      return request.auth != null && request.auth.token.email in [
+        'admin01@teras.local',
+        'admin02@teras.local',
+        'admin@teras.fi',
+        'ari@teras.fi',
+        'arttu@teras.fi',
+        'koordinaattori@teras.fi',
+        'listotus@teras.fi',
+        'localhost@teras.fi',
+        'logistiikka@teras.fi',
+        'maalaamo@teras.fi',
+        'mika@teras.fi',
+        'risto@teras.fi',
+        'user01@teras.local',
+        'user02@teras.local',
+        'user03@teras.local',
+        'varasto@teras.fi',
+        'vesa@teras.fi'
+      ];
+    }
+
+    match /arkTiedostot/{allPaths=**} {
+      allow read, write: if isStaff();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

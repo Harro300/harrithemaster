@@ -46,6 +46,13 @@ projects/*/*
 
 
 
+
+# ARK-pohjapiirustukset
+!ark-skanneri.js
+!ark-skanneri.css
+!floorplan-scanner.js
+!storage.rules
+
 # Gradus brand assets
 !gradus-logo.svg
 !gradus-logo-dark.svg
