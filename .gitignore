@@ -52,6 +52,9 @@ projects/*/*
 !ark-skanneri.css
 !floorplan-scanner.js
 !storage.rules
+!asennus.html
+!asennus.js
+!asennus.css
 
 # Gradus brand assets
 !gradus-logo.svg

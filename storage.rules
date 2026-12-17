@@ -25,8 +25,13 @@ service firebase.storage {
       ];
     }
 
+    function isInstaller() {
+      return request.auth != null && request.auth.token.email == 'asentaja@teras.fi';
+    }
+
     match /arkTiedostot/{allPaths=**} {
-      allow read, write: if isStaff();
+      allow read: if isStaff() || isInstaller();
+      allow write: if isStaff();
     }
 
     match /{allPaths=**} {

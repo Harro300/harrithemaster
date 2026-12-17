@@ -37,6 +37,12 @@ service cloud.firestore {
       ];
     }
 
+    // Asentajan tunnus. Salasana on vain Firebase Authenticationissa.
+    // Tunnus saa lukea pohjapiirustukset, ei muuta Graduksen dataa.
+    function isInstaller() {
+      return isAuthenticated() && request.auth.token.email == 'asentaja@teras.fi';
+    }
+
     // Presets - henkilöstö lukee, vain admin kirjoittaa
     match /presets/{presetId} {
       allow read: if isStaff();
@@ -81,7 +87,7 @@ service cloud.firestore {
     // ARK-pohjapiirustukset työnumerolla. PDF-tavut ovat Storagessa.
     // Henkilöstö lukee, luo ja päivittää, vain admin poistaa.
     match /arkTiedostot/{document=**} {
-      allow read: if isStaff();
+      allow read: if isStaff() || isInstaller();
       allow create, update: if isStaff();
       allow delete: if isAdmin();
     }

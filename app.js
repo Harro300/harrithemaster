@@ -17398,6 +17398,28 @@ async function loadImageAsDataUrl(imagePath) {
     });
 }
 
+function packingInstallQrDataUrl(text) {
+    if (typeof window.QRCode !== 'function') {
+        throw new Error('QR-kirjasto ei ole saatavilla.');
+    }
+    const host = document.createElement('div');
+    host.style.position = 'fixed';
+    host.style.left = '-10000px';
+    document.body.appendChild(host);
+    try {
+        const options = { text: String(text), width: 600, height: 600 };
+        if (window.QRCode.CorrectLevel) options.correctLevel = window.QRCode.CorrectLevel.M;
+        new window.QRCode(host, options);
+        const canvas = host.querySelector('canvas');
+        if (canvas) return canvas.toDataURL('image/png');
+        const image = host.querySelector('img');
+        if (image && image.src) return image.src;
+        throw new Error('QR-koodia ei voitu piirtää.');
+    } finally {
+        host.remove();
+    }
+}
+
 async function generatePackingListPdf(jobNumber, selectedItemNames, packerName, packageNumber) {
     const { jsPDF } = window.jspdf || {};
     if (!jsPDF) {
@@ -17472,34 +17494,63 @@ async function generatePackingListPdf(jobNumber, selectedItemNames, packerName, 
         rowY += rowHeight;
     });
 
+    const koeJob = String(jobNumber || '').trim().startsWith('#');
     const logoDataUrl = await loadImageAsDataUrl(logoPath);
-    const qrDataUrl = await loadImageAsDataUrl(qrPath);
     const logoWidth = 45;
     const logoHeight = 22;
-    const qrSize = 35;
     const imagesY = pageHeight - 40;
 
     doc.addImage(logoDataUrl, 'PNG', 38, imagesY, logoWidth, logoHeight);
-    doc.addImage(qrDataUrl, 'PNG', pageWidth - 38 - qrSize, imagesY - 6, qrSize, qrSize);
+    if (!koeJob) {
+        const qrDataUrl = await loadImageAsDataUrl(qrPath);
+        const qrSize = 35;
+        doc.addImage(qrDataUrl, 'PNG', pageWidth - 38 - qrSize, imagesY - 6, qrSize, qrSize);
+    }
 
-    doc.addPage('a4', 'l');
-    const labelPageWidth = doc.internal.pageSize.getWidth();
-    const labelPageHeight = doc.internal.pageSize.getHeight();
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(0, 0, 0);
+    if (koeJob) {
+        doc.addPage();
+        const labelPageWidth = doc.internal.pageSize.getWidth();
+        const labelPageHeight = doc.internal.pageSize.getHeight();
+        const link = 'https://harro300.github.io/harrithemaster/asennus.html'
+            + '?tyo=' + encodeURIComponent(String(jobNumber).trim())
+            + '&paketti=' + encodeURIComponent(String(packageNumber));
+        const installQr = packingInstallQrDataUrl(link);
+        const qrSize = 90;
+        const gapMm = 8;
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(0, 0, 0);
+        doc.setFontSize(48);
+        const titleDim = doc.getTextDimensions('PAKETTI');
+        doc.setFontSize(80);
+        const numDim = doc.getTextDimensions(String(packageNumber));
+        const blockHeight = titleDim.h + gapMm + numDim.h + gapMm + qrSize;
+        let textY = (labelPageHeight - blockHeight) / 2 + titleDim.h;
+        doc.setFontSize(48);
+        doc.text('PAKETTI', labelPageWidth / 2, textY, { align: 'center' });
+        textY += gapMm + numDim.h;
+        doc.setFontSize(80);
+        doc.text(String(packageNumber), labelPageWidth / 2, textY, { align: 'center' });
+        doc.addImage(installQr, 'PNG', (labelPageWidth - qrSize) / 2, textY + gapMm, qrSize, qrSize);
+    } else {
+        doc.addPage('a4', 'l');
+        const labelPageWidth = doc.internal.pageSize.getWidth();
+        const labelPageHeight = doc.internal.pageSize.getHeight();
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(0, 0, 0);
 
-    const gapMm = 12;
-    doc.setFontSize(120);
-    const titleDim = doc.getTextDimensions('PAKETTI');
-    doc.setFontSize(200);
-    const numDim = doc.getTextDimensions(String(packageNumber));
-    const titleBaselineY = (labelPageHeight + titleDim.h - gapMm - numDim.h) / 2;
-    const numberBaselineY = titleBaselineY + gapMm + numDim.h;
+        const gapMm = 12;
+        doc.setFontSize(120);
+        const titleDim = doc.getTextDimensions('PAKETTI');
+        doc.setFontSize(200);
+        const numDim = doc.getTextDimensions(String(packageNumber));
+        const titleBaselineY = (labelPageHeight + titleDim.h - gapMm - numDim.h) / 2;
+        const numberBaselineY = titleBaselineY + gapMm + numDim.h;
 
-    doc.setFontSize(120);
-    doc.text('PAKETTI', labelPageWidth / 2, titleBaselineY, { align: 'center' });
-    doc.setFontSize(200);
-    doc.text(String(packageNumber), labelPageWidth / 2, numberBaselineY, { align: 'center' });
+        doc.setFontSize(120);
+        doc.text('PAKETTI', labelPageWidth / 2, titleBaselineY, { align: 'center' });
+        doc.setFontSize(200);
+        doc.text(String(packageNumber), labelPageWidth / 2, numberBaselineY, { align: 'center' });
+    }
 
     const cleanJob = String(jobNumber).replace(/[^a-zA-Z0-9_-]/g, '_');
     const cleanDate = dateText.replace(/\./g, '-');
