@@ -2274,6 +2274,7 @@ function syncKoePaketitIndexFromLocal(jobNumber) {
     if (!isKuormaKoeJob(jobNumber) && !isKoePakettiJob(jobNumber)) return;
     const row = buildPaketitIndexRow(jobNumber);
     if (row) row.rev = Date.now();
+    void syncArkPackageNames(jobNumber, packedItemsForArkPackages(jobNumber));
     return writeKoePaketitIndexJob(jobNumber, row);
 }
 
@@ -2281,7 +2282,59 @@ function persistKoePakettiPayload(jobNumber, payload) {
     enqueueKoeJobSync(jobNumber, { forceDelete: false, payload: payload });
     const row = buildPaketitIndexRowFromPayload(payload);
     if (row) row.rev = Date.now();
+    void syncArkPackageNames(jobNumber, getPackedItemsFromJobPayload(payload));
     return writeKoePaketitIndexJob(jobNumber, row);
+}
+
+const arkPackageNamesWritten = new Map();
+
+function packedItemsForArkPackages(jobNumber) {
+    const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
+    const packedMitat = JSON.parse(localStorage.getItem('packedMitat') || '{}');
+    const packedPackageNumbers = JSON.parse(localStorage.getItem('packedPackageNumbers') || '{}');
+    const hiddenMitatItems = JSON.parse(localStorage.getItem('hiddenMitatItems') || '{}');
+    return getPackedItemsForJob(jobNumber, mittatData, packedMitat, packedPackageNumbers, hiddenMitatItems);
+}
+
+function arkPackageNameMap(packedItems) {
+    const packages = {};
+    (packedItems || []).forEach((item) => {
+        const pkg = Number(item.packageNumber);
+        const name = String(item.itemName || '').trim();
+        if (!Number.isFinite(pkg) || pkg <= 0 || !name) return;
+        const key = String(pkg);
+        if (!packages[key]) packages[key] = [];
+        if (!packages[key].includes(name)) packages[key].push(name);
+    });
+    return packages;
+}
+
+async function syncArkPackageNames(jobNumber, packedItems) {
+    const job = String(jobNumber || '').trim();
+    if (!job || (!isKuormaKoeJob(job) && !isKoePakettiJob(job))) return;
+    const packages = arkPackageNameMap(packedItems);
+    const signature = JSON.stringify(packages);
+    if (arkPackageNamesWritten.get(job) === signature) return;
+    const fb = window.firebase;
+    if (!fb || !fb.db || !fb.doc || !fb.getDoc || !fb.updateDoc || !currentUser) return;
+    try {
+        const ref = fb.doc(fb.db, 'arkTiedostot', getTuotantoJobDocId(job));
+        const snap = await fb.getDoc(ref);
+        if (!snap.exists()) return;
+        if (JSON.stringify((snap.data() || {}).packages || {}) === signature) {
+            arkPackageNamesWritten.set(job, signature);
+            return;
+        }
+        const user = fb.auth && fb.auth.currentUser;
+        await fb.updateDoc(ref, {
+            packages,
+            updatedAt: fb.serverTimestamp(),
+            updatedBy: (user && user.email) || ''
+        });
+        arkPackageNamesWritten.set(job, signature);
+    } catch (error) {
+        console.error('ARK-pakettinimien päivitys epäonnistui:', error);
+    }
 }
 
 async function fetchKoePakettiPayload(jobNumber) {
@@ -14613,7 +14666,12 @@ async function downloadPakettiListPdf(jobNumber, pkgKey) {
     doc.save(`Työ_${safeJob}_${pkgPart}.pdf`);
 }
 
-function openPakettiArkTiedosto(jobNumber, packageNumber) {
+async function openPakettiArkTiedosto(jobNumber, packageNumber) {
+    try {
+        await syncArkPackageNames(jobNumber, packedItemsForArkPackages(jobNumber));
+    } catch (error) {
+        console.error('ARK-pakettinimien päivitys epäonnistui:', error);
+    }
     const url = new URL('asennus.html', window.location.href);
     url.searchParams.set('tyo', String(jobNumber || '').trim());
     const pkg = Number(packageNumber);
@@ -14747,6 +14805,7 @@ async function fillPaketitJobBody(jobId, jobNumber) {
         return false;
     }
     let packedItems = getPackedItemsFromJobPayload(payload);
+    if (isKoePakettiJob(jobNumber)) void syncArkPackageNames(jobNumber, packedItems);
     const isRangeQuery = PAKETIT_DATE_RANGE_REGEX.test((paketitSearchQuery || '').toLowerCase().trim());
     const timestampForPkg = paketitTimestampLookup(jobNumber, payload);
     if (paketitSearchQuery) {
