@@ -14613,6 +14613,14 @@ async function downloadPakettiListPdf(jobNumber, pkgKey) {
     doc.save(`Työ_${safeJob}_${pkgPart}.pdf`);
 }
 
+function openPakettiArkTiedosto(jobNumber, packageNumber) {
+    const url = new URL('asennus.html', window.location.href);
+    url.searchParams.set('tyo', String(jobNumber || '').trim());
+    const pkg = Number(packageNumber);
+    if (Number.isFinite(pkg) && pkg > 0) url.searchParams.set('paketti', String(pkg));
+    window.open(url.toString(), '_blank', 'noopener');
+}
+
 function renderPaketitJobBodyHtml(jobNumber, packedItems, timestampForPkg, isRangeQuery) {
     let html = '';
     const packageGroups = new Map();
@@ -14659,6 +14667,9 @@ function renderPaketitJobBodyHtml(jobNumber, packedItems, timestampForPkg, isRan
         html += `<span class="paketit-copy-actions">`;
         html += `<button type="button" class="paketit-copy-btn" title="Kopioi lista" onclick="event.stopPropagation(); copyPakettiList('${safeJob}', ${pkgKey}, this)">Kopioi</button>`;
         html += `<button type="button" class="paketit-copy-btn" title="Lataa PDF" onclick="event.stopPropagation(); downloadPakettiListPdf('${safeJob}', ${pkgKey})">PDF</button>`;
+        if (isKoePakettiJob(jobNumber)) {
+            html += `<button type="button" class="paketit-copy-btn" title="Avaa pohjapiirustus" onclick="event.stopPropagation(); openPakettiArkTiedosto('${safeJob}', ${pkgKey})">ARK-tiedosto</button>`;
+        }
         html += `</span>`;
         html += `</div>`;
         groupItems.forEach((packedItem) => {

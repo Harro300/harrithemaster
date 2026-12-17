@@ -17,7 +17,7 @@ import {
 import {
     getStorage,
     ref,
-    getBlob
+    getDownloadURL
 } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-storage.js";
 
 const INSTALLER_EMAIL = "asentaja@teras.fi";
@@ -161,14 +161,19 @@ function planErrorText(error) {
     if (code.includes("object-not-found")) {
         return "Pohjapiirustuksen PDF-tiedostoa ei löytynyt Storagesta.";
     }
+    if (code.includes("retry-limit-exceeded") || message.includes("Failed to fetch") || message.includes("NetworkError")) {
+        return "Selain esti PDF:n latauksen. Storage-bucketille pitää sallia tämän sivun osoite (CORS), muuten piirustusta ei saa auki.";
+    }
     const detail = message.replace(/\s+/g, " ").trim().slice(0, 180);
     return detail ? `Pohjapiirustusta ei saatu auki. ${detail}` : "Pohjapiirustusta ei saatu auki.";
 }
 
 async function fileBytes(path) {
     if (pdfBytes.has(path)) return pdfBytes.get(path).slice();
-    const blob = await getBlob(ref(storage, path));
-    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const url = await getDownloadURL(ref(storage, path));
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("PDF-lataus epäonnistui (" + response.status + ")");
+    const bytes = new Uint8Array(await response.arrayBuffer());
     pdfBytes.set(path, bytes);
     return bytes.slice();
 }
@@ -296,7 +301,9 @@ async function loadPlan(job) {
         for (const file of files) {
             const markers = byFile.get(file.name) || [];
             if (!file.path || !markers.length) continue;
+            setStatus("Ladataan pohjapiirustusta…");
             const bytes = await fileBytes(file.path);
+            setStatus("Piirretään pohjapiirustusta…");
             ensurePdfWorker();
             const pdf = await window.pdfjsLib.getDocument({ data: bytes }).promise;
             const pages = [...new Set(markers.map((item) => item.page))].sort((a, b) => a - b);
