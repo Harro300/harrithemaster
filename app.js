@@ -5185,6 +5185,66 @@ function openArkTiedosto() {
     loadArkTiedostoLista();
 }
 
+let arkRestoreBusy = false;
+
+async function openSavedArkScanner(jobNumber) {
+    if (arkRestoreBusy || !isKuormaShownInProduction()) return;
+    const fb = window.firebase;
+    if (!fb || !fb.db || !fb.doc || !fb.getDoc || !fb.storage || !fb.storageRef || !fb.getDownloadURL) {
+        showToast('ARK-tiedostoa ei voitu avata.', 'warning');
+        return;
+    }
+    arkRestoreBusy = true;
+    if (window.arkScanApp && typeof window.arkScanApp.prepareRestore === 'function') {
+        window.arkScanApp.prepareRestore(jobNumber);
+    }
+    openArkSkanneri();
+    try {
+        const snap = await fb.getDoc(fb.doc(fb.db, 'arkTiedostot', getTuotantoJobDocId(jobNumber)));
+        if (!snap.exists()) {
+            abortSavedArkOpen('ARK-tiedostoa ei löytynyt.');
+            return;
+        }
+        const data = snap.data() || {};
+        const storedFiles = Array.isArray(data.files) ? data.files : [];
+        const files = [];
+        for (const file of storedFiles) {
+            if (!file || !file.path || !file.name) continue;
+            const url = await fb.getDownloadURL(fb.storageRef(fb.storage, file.path));
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('PDF-lataus epäonnistui');
+            const blob = await response.blob();
+            files.push(new File([blob], file.name, { type: 'application/pdf' }));
+        }
+        if (!files.length) {
+            abortSavedArkOpen('Pohjapiirustuksen PDF-tiedostoa ei löytynyt.');
+            return;
+        }
+        if (!window.arkScanApp || typeof window.arkScanApp.restoreJob !== 'function') {
+            abortSavedArkOpen('ARK-skanneria ei voitu avata.');
+            return;
+        }
+        await window.arkScanApp.restoreJob({
+            jobNumber: String(data.jobNumber || jobNumber).trim(),
+            files,
+            products: Array.isArray(data.products) ? data.products : []
+        });
+    } catch (error) {
+        console.error('ARK-tiedoston avaus epäonnistui:', error);
+        abortSavedArkOpen('ARK-tiedoston avaus epäonnistui.', 'error');
+    } finally {
+        arkRestoreBusy = false;
+    }
+}
+
+function abortSavedArkOpen(message, tone) {
+    if (window.arkScanApp && typeof window.arkScanApp.finishRestore === 'function') {
+        window.arkScanApp.finishRestore();
+    }
+    hideArkModal('arkTiedostoModal');
+    if (message) showToast(message, tone || 'warning');
+}
+
 function openArkSkanneri() {
     if (!isKuormaShownInProduction()) return;
     const modalEl = document.getElementById('arkTiedostoModal');
@@ -5226,6 +5286,10 @@ function renderArkTiedostoLista() {
         button.className = 'list-group-item list-group-item-action text-start';
         const title = document.createElement('strong');
         title.textContent = row.jobNumber;
+        title.addEventListener('click', (event) => {
+            event.stopPropagation();
+            openSavedArkScanner(row.jobNumber);
+        });
         button.appendChild(title);
         if (arkTiedostoOpenJob === row.jobNumber) {
             const list = document.createElement('ul');
@@ -5336,6 +5400,21 @@ async function fetchArkNameProducts(jobNumber) {
 
 const arkNameSuggestLists = new Map();
 
+function arkSuggestJobForList(listId) {
+    const inputId = listId === 'manualBulkArkNames'
+        ? 'manualBulkJobNumber'
+        : (listId === 'scanArkNames' ? 'scanJobNumber' : '');
+    return inputId ? (document.getElementById(inputId)?.value.trim() || '') : '';
+}
+
+function queuedArkProductIds(jobNumber) {
+    const job = String(jobNumber || '').trim();
+    if (!job || !Array.isArray(scanTransferQueue)) return new Set();
+    return new Set(scanTransferQueue
+        .filter((entry) => String(entry.jobNumber || '').trim() === job && entry.arkProductId)
+        .map((entry) => String(entry.arkProductId)));
+}
+
 function renderArkNameSuggestions(listId, inputId, products, open) {
     const host = document.getElementById(listId);
     if (!host) return;
@@ -5343,22 +5422,27 @@ function renderArkNameSuggestions(listId, inputId, products, open) {
     host.replaceChildren();
     const nameEl = document.getElementById(inputId);
     const locked = !!(nameEl && nameEl.dataset.arkProductId);
-    if (!products.length || locked || !open) {
+    const used = queuedArkProductIds(arkSuggestJobForList(listId));
+    const visible = products.filter((product) => !used.has(product.key));
+    if (!visible.length || locked || !open) {
         host.style.display = 'none';
         return;
     }
     host.style.display = '';
-    products.forEach((product) => {
+    visible.forEach((product) => {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'list-group-item list-group-item-action py-1 px-2 small text-start';
-        button.textContent = product.name;
+        button.className = 'ark-name-option';
+        const title = document.createElement('span');
+        title.textContent = product.name;
+        button.appendChild(title);
         if (product.gradusName && product.gradusName !== product.name) {
             const note = document.createElement('span');
-            note.className = 'text-muted';
-            note.textContent = ` · Gradus: ${product.gradusName}`;
+            note.className = 'ark-name-option-note';
+            note.textContent = product.gradusName;
             button.appendChild(note);
         }
+        button.addEventListener('mousedown', (event) => event.preventDefault());
         button.addEventListener('click', () => {
             const input = document.getElementById(inputId);
             if (!input) return;

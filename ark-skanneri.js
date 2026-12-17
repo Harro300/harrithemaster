@@ -25,6 +25,8 @@
     var focusSeq = 0;
     var cropDrag = null;
     var transferBusy = false;
+    var rememberedJob = '';
+    var restoreToken = 0;
 
     function $(id) {
         return document.getElementById(id);
@@ -841,8 +843,9 @@
         var item = has && findPreviewItem(cand.file);
         var loading = item && item.loading;
         var text = has && !loading ? selectionText(cand) : '';
+        var shown = text || (cand && cand.status === 'accepted' ? cand.full : '');
         $('arkScanPreviewTarget').textContent = has ? 'Osuma ' + (activeIndex + 1) + ' / ' + candidates.length + ' · ' + cand.query : 'Esikatselu';
-        $('arkScanCropText').textContent = loading ? 'Kohdistetaan…' : (text || (has ? 'Ei tekstiä' : '–'));
+        $('arkScanCropText').textContent = loading ? 'Kohdistetaan…' : (shown || (has ? 'Ei tekstiä' : '–'));
         $('arkScanFocusBtn').disabled = !has || !!loading;
         $('arkScanResetBtn').disabled = !!loading;
         $('arkScanRestoreBtn').disabled = !has || !!loading;
@@ -867,7 +870,7 @@
         requestAnimationFrame(syncActiveOverlay);
     }
 
-    async function focusHit(index) {
+    async function focusHit(index, options) {
         if (index < 0 || index >= candidates.length) return;
 
         endCropDrag();
@@ -933,8 +936,10 @@
         item.loading = false;
         syncActiveOverlay();
         updateCropButtons();
-        item.wrap.scrollIntoView({ block: 'nearest' });
-        $('arkScanPreview').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (!options || !options.quiet) {
+            item.wrap.scrollIntoView({ block: 'nearest' });
+            $('arkScanPreview').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
     }
 
     function nextPending(from) {
@@ -1303,7 +1308,7 @@
 
     async function transferArkToGradus() {
         if (!queue.length || transferBusy) return;
-        var typed = window.prompt('Anna työnumero:');
+        var typed = window.prompt('Anna työnumero:', rememberedJob || '');
         if (typed === null) return;
         var jobNumber = String(typed).trim();
         if (!jobNumber) {
@@ -1395,13 +1400,18 @@
                 if (match && Array.isArray(match.gradusNames)) draft.gradusNames = match.gradusNames.slice();
                 products.push(draft);
             }
-            await fb.setDoc(docRef, {
+            var saved = {
                 jobNumber: jobNumber,
                 updatedBy: user.email || '',
                 updatedAt: fb.serverTimestamp(),
                 files: uploaded,
                 products: products
-            });
+            };
+            if (existing.exists() && (existing.data() || {}).packages) {
+                saved.packages = existing.data().packages;
+            }
+            await fb.setDoc(docRef, saved);
+            rememberedJob = jobNumber;
             if (typeof showToast === 'function') showToast('ARK-tiedosto siirretty Gradukseen.', 'success');
         } catch (error) {
             console.error('ARK-tiedoston siirto epäonnistui:', error);
@@ -1413,6 +1423,118 @@
                 btn.textContent = 'Siirrä Gradukseen';
             }
         }
+    }
+
+    function prepareRestore(jobNumber) {
+        restoreToken++;
+        rememberedJob = String(jobNumber || '').trim();
+        var modal = $('arkTiedostoModal');
+        if (modal) modal.classList.add('arkScan-is-restoring');
+        var label = $('arkScanRestoreText');
+        if (label) label.textContent = rememberedJob ? ('Avataan työtä ' + rememberedJob + '…') : 'Avataan pohjapiirustusta…';
+        clearPreview();
+        showError('');
+        setStatus(false);
+        return restoreToken;
+    }
+
+    function finishRestore() {
+        var modal = $('arkTiedostoModal');
+        if (modal) modal.classList.remove('arkScan-is-restoring');
+    }
+
+    function whenScannerShown() {
+        var modal = $('arkTiedostoModal');
+        if (!modal || modal.classList.contains('show')) return Promise.resolve();
+        return new Promise(function (resolve) {
+            modal.addEventListener('shown.bs.modal', function onShown() {
+                modal.removeEventListener('shown.bs.modal', onShown);
+                resolve();
+            });
+        });
+    }
+
+    async function restoreSavedJob(payload) {
+        var token = restoreToken;
+        var files = (payload && payload.files) || [];
+        var products = (payload && payload.products) || [];
+        rememberedJob = String((payload && payload.jobNumber) || rememberedJob || '').trim();
+        selectedFiles = files.slice();
+        renderFileList();
+        clearPreview();
+        lastItems = [];
+        candidates = [];
+        queue = [];
+        lastMissing = [];
+        lastFileCount = files.length;
+        activeIndex = null;
+        var names = [];
+        var i;
+        for (i = 0; i < products.length; i++) {
+            if (token !== restoreToken) return false;
+            var product = products[i] || {};
+            var fileName = String(product.file || '');
+            var page = Number(product.page) || 1;
+            var size = await pageSizeOf(fileName, page);
+            if (token !== restoreToken) return false;
+            if (!size || !size.w || !size.h) continue;
+            var box = {
+                x: (Number(product.x) || 0) * size.w,
+                y: (Number(product.y) || 0) * size.h,
+                w: (Number(product.w) || 0) * size.w,
+                h: (Number(product.h) || 0) * size.h
+            };
+            var full = String(product.name || product.query || '').trim();
+            var query = String(product.query || full).trim();
+            if (!full) continue;
+            if (names.indexOf(full) < 0) names.push(full);
+            var index = candidates.length;
+            candidates.push({
+                query: query,
+                full: full,
+                page: page,
+                file: fileName,
+                bbox: copyBBox(box),
+                crop: copyBBox(box),
+                status: 'accepted'
+            });
+            queue.push({
+                candidateIndex: index,
+                full: full,
+                file: fileName,
+                page: page,
+                bbox: copyBBox(box),
+                query: query
+            });
+        }
+        var nameList = $('arkScanNameList');
+        if (nameList) nameList.value = names.join('\n');
+        await whenScannerShown();
+        if (token !== restoreToken) return false;
+        var host = $('arkScanPreviewHost');
+        var preview = $('arkScanPreview');
+        var first = candidates[0];
+        if (host && preview) {
+            host.innerHTML = '';
+            var rendered = [];
+            for (i = 0; i < selectedFiles.length; i++) {
+                if (token !== restoreToken) return false;
+                var file = selectedFiles[i];
+                var startPage = first && first.file === file.name ? (first.page || 1) : 1;
+                var item = await createPreviewItem(file, 1, startPage);
+                if (token !== restoreToken) return false;
+                host.appendChild(item.wrap);
+                rendered.push(item);
+            }
+            preview.style.display = selectedFiles.length ? '' : 'none';
+            lastPreview = rendered;
+        }
+        renderReview();
+        if (candidates.length) await focusHit(0, { quiet: true });
+        if (token !== restoreToken) return false;
+        await nextFrame();
+        finishRestore();
+        return true;
     }
 
     function clearAll() {
@@ -1483,6 +1605,14 @@
             fileList.dataset.bound = '1';
         }
         updateCropButtons();
+        var modal = $('arkTiedostoModal');
+        if (modal && !modal.dataset.restoreBound) {
+            modal.dataset.restoreBound = '1';
+            modal.addEventListener('hidden.bs.modal', function () {
+                restoreToken++;
+                modal.classList.remove('arkScan-is-restoring');
+            });
+        }
     }
 
     window.arkScanApp = {
@@ -1493,7 +1623,10 @@
         getFiles: function () {
             return selectedFiles.slice();
         },
-        runScan: runScan
+        runScan: runScan,
+        prepareRestore: prepareRestore,
+        finishRestore: finishRestore,
+        restoreJob: restoreSavedJob
     };
 
     if (document.readyState === 'loading') {

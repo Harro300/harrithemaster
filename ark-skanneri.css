@@ -84,6 +84,33 @@
     cursor: grabbing;
 }
 
+#arkTiedostoModal .arkScan-restore-veil {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: var(--tausta);
+    color: var(--teksti-2);
+    font-size: 0.95rem;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+}
+
+#arkTiedostoModal.arkScan-is-restoring .arkScan-restore-veil {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+#arkTiedostoModal.arkScan-is-restoring .arkScan-restore-veil .arkScan-spinneri {
+    width: 22px;
+    height: 22px;
+}
+
 
 
 /* Tausta: tekninen ruudukko, hehku ja kohina */#arkTiedostoModal .arkScan-tausta {
