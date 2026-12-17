@@ -17,7 +17,7 @@ import {
 import {
     getStorage,
     ref,
-    getDownloadURL
+    getBlob
 } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-storage.js";
 
 const INSTALLER_EMAIL = "asentaja@teras.fi";
@@ -161,17 +161,25 @@ function planErrorText(error) {
     if (code.includes("object-not-found")) {
         return "Pohjapiirustuksen PDF-tiedostoa ei löytynyt Storagesta.";
     }
-    return "Pohjapiirustusta ei saatu auki.";
+    const detail = message.replace(/\s+/g, " ").trim().slice(0, 180);
+    return detail ? `Pohjapiirustusta ei saatu auki. ${detail}` : "Pohjapiirustusta ei saatu auki.";
 }
 
 async function fileBytes(path) {
-    if (pdfBytes.has(path)) return pdfBytes.get(path);
-    const url = await getDownloadURL(ref(storage, path));
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("PDF-lataus epäonnistui (" + response.status + ")");
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (pdfBytes.has(path)) return pdfBytes.get(path).slice();
+    const blob = await getBlob(ref(storage, path));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
     pdfBytes.set(path, bytes);
-    return bytes;
+    return bytes.slice();
+}
+
+function ensurePdfWorker() {
+    const lib = window.pdfjsLib;
+    if (!lib) throw new Error("PDF-kirjasto puuttuu.");
+    if (!lib.GlobalWorkerOptions.workerSrc) {
+        lib.GlobalWorkerOptions.workerSrc =
+            "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    }
 }
 
 function applyZoom(sheet) {
@@ -289,10 +297,7 @@ async function loadPlan(job) {
             const markers = byFile.get(file.name) || [];
             if (!file.path || !markers.length) continue;
             const bytes = await fileBytes(file.path);
-            if (window.pdfjsLib && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
-                window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-                    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-            }
+            ensurePdfWorker();
             const pdf = await window.pdfjsLib.getDocument({ data: bytes }).promise;
             const pages = [...new Set(markers.map((item) => item.page))].sort((a, b) => a - b);
             for (const pageNumber of pages) {
