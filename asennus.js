@@ -17,7 +17,7 @@ import {
 import {
     getStorage,
     ref,
-    getBytes
+    getDownloadURL
 } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-storage.js";
 
 const INSTALLER_EMAIL = "asentaja@teras.fi";
@@ -145,13 +145,31 @@ async function loadJobList() {
         });
     } catch (error) {
         console.error(error);
-        setStatus("Pohjapiirustuksia ei saatu auki. Julkaise asentajan säännöt Firebasessa.");
+        setStatus(planErrorText(error));
     }
+}
+
+function planErrorText(error) {
+    const code = String((error && error.code) || "");
+    const message = String((error && error.message) || "");
+    if (code.includes("permission-denied") || message.includes("insufficient permissions")) {
+        return "Firestore esti lukemisen. Julkaise Firestore-säännöt, joissa asentaja@teras.fi saa lukea arkTiedostot-kokoelman.";
+    }
+    if (code.includes("storage/unauthorized") || code.includes("storage/unauthenticated")) {
+        return "Storage esti PDF:n latauksen. Julkaise Storage-säännöt, joissa asentaja@teras.fi saa lukea arkTiedostot-kansion.";
+    }
+    if (code.includes("object-not-found")) {
+        return "Pohjapiirustuksen PDF-tiedostoa ei löytynyt Storagesta.";
+    }
+    return "Pohjapiirustusta ei saatu auki.";
 }
 
 async function fileBytes(path) {
     if (pdfBytes.has(path)) return pdfBytes.get(path);
-    const bytes = await getBytes(ref(storage, path));
+    const url = await getDownloadURL(ref(storage, path));
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("PDF-lataus epäonnistui (" + response.status + ")");
+    const bytes = new Uint8Array(await response.arrayBuffer());
     pdfBytes.set(path, bytes);
     return bytes;
 }
@@ -271,6 +289,10 @@ async function loadPlan(job) {
             const markers = byFile.get(file.name) || [];
             if (!file.path || !markers.length) continue;
             const bytes = await fileBytes(file.path);
+            if (window.pdfjsLib && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+                    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+            }
             const pdf = await window.pdfjsLib.getDocument({ data: bytes }).promise;
             const pages = [...new Set(markers.map((item) => item.page))].sort((a, b) => a - b);
             for (const pageNumber of pages) {
@@ -281,7 +303,7 @@ async function loadPlan(job) {
         setStatus(drew ? "" : "Pohjapiirustuksessa ei ole sijoitettuja tuotteita.");
     } catch (error) {
         console.error(error);
-        setStatus("Pohjapiirustusta ei saatu auki. Julkaise asentajan säännöt Firebasessa.");
+        setStatus(planErrorText(error));
     }
 }
 
