@@ -350,6 +350,16 @@ body.dark-mode .tuotanto-display-options-menu {
     transform: none;
 }
 
+#calculatorScreen > .calculator-inputs-card {
+    position: relative;
+    z-index: 15;
+    overflow: visible;
+}
+
+#calculatorScreen > .calculator-inputs-card:hover {
+    transform: none;
+}
+
 .mittat-mode-katselu #tuotantoToolbarActions,
 .mittat-nakyma-overlay #tuotantoToolbarActions {
     display: none !important;
@@ -1643,6 +1653,26 @@ h5 {
     color: var(--text-secondary);
     font-size: 0.75rem;
     font-weight: 400;
+}
+
+.ark-name-option-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ark-name-option.is-transferred,
+.ark-name-option.is-transferred:hover {
+    cursor: default;
+    background: transparent;
+}
+
+.ark-name-option-done {
+    color: #198754;
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
 }
 
 /* Admin Lock Button */

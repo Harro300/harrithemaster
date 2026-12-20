@@ -3595,6 +3595,7 @@ function switchView(view, options) {
     if (view === 'laskin') {
         if (calculatorScreen) calculatorScreen.classList.remove('d-none');
         syncArkTiedostoButton();
+        refreshArkNameSuggestionViews();
     } else if (view === 'mitat') {
         if (mittatView) mittatView.classList.remove('d-none');
         loadMittatView();
@@ -5371,6 +5372,10 @@ async function loadArkTiedostoLista() {
 
 const arkNameSuggestCache = new Map();
 
+function clearArkNameSuggestCache(jobNumber) {
+    arkNameSuggestCache.delete(String(jobNumber || '').trim());
+}
+
 function arkProductKey(product, index) {
     const id = String((product && product.id) || '').trim();
     return id || `legacy:${index}`;
@@ -5388,7 +5393,10 @@ async function fetchArkNameProducts(jobNumber) {
         const products = raw.map((item, index) => ({
             key: arkProductKey(item, index),
             name: String((item && item.name) || '').trim(),
-            gradusName: String((item && item.gradusName) || '').trim()
+            gradusName: String((item && item.gradusName) || '').trim(),
+            gradusNames: Array.isArray(item && item.gradusNames)
+                ? item.gradusNames.map((name) => String(name || '').trim()).filter(Boolean)
+                : []
         })).filter((item) => item.name);
         arkNameSuggestCache.set(job, products);
         return products;
@@ -5415,6 +5423,61 @@ function queuedArkProductIds(jobNumber) {
         .map((entry) => String(entry.arkProductId)));
 }
 
+function productionItemNames(jobNumber) {
+    const job = String(jobNumber || '').trim();
+    if (!job) return [];
+    try {
+        const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
+        return Object.keys((mittatData && mittatData[job]) || {});
+    } catch (error) {
+        return [];
+    }
+}
+
+function productionNameMatches(productionName, candidate) {
+    const name = String(productionName || '').trim();
+    const base = String(candidate || '').trim();
+    if (!name || !base) return false;
+    if (name === base) return true;
+    return name.startsWith(`${base} (`) && / \(\d+\.\)$/.test(name);
+}
+
+function arkProductNames(product) {
+    const names = [];
+    const add = (value) => {
+        const name = String(value || '').trim();
+        if (name && !names.includes(name)) names.push(name);
+    };
+    add(product && product.name);
+    add(product && product.gradusName);
+    (Array.isArray(product && product.gradusNames) ? product.gradusNames : []).forEach(add);
+    return names;
+}
+
+function arkProductAlreadyTransferred(jobNumber, product) {
+    const production = productionItemNames(jobNumber);
+    return arkProductNames(product).some((candidate) => production.some((name) => productionNameMatches(name, candidate)));
+}
+
+function arkNameAlreadyOnProduction(jobNumber, itemName, arkProductId) {
+    const job = String(jobNumber || '').trim();
+    const name = String(itemName || '').trim();
+    if (!job || !name) return false;
+    const production = productionItemNames(job);
+    if (production.some((existing) => productionNameMatches(existing, name))) return true;
+    const products = arkNameSuggestCache.get(job) || [];
+    if (arkProductId) {
+        const selected = products.find((product) => product.key === arkProductId);
+        if (selected && arkProductAlreadyTransferred(job, selected)) return true;
+    }
+    return products.some((product) => arkProductAlreadyTransferred(job, product) && arkProductNames(product).includes(name));
+}
+
+function refreshArkNameSuggestionViews() {
+    refreshArkNameSuggestions('manualBulkJobNumber', 'manualBulkArkNames', 'manualBulkItemName');
+    refreshArkNameSuggestions('scanJobNumber', 'scanArkNames', 'scanItemName');
+}
+
 function renderArkNameSuggestions(listId, inputId, products, open) {
     const host = document.getElementById(listId);
     if (!host) return;
@@ -5422,7 +5485,8 @@ function renderArkNameSuggestions(listId, inputId, products, open) {
     host.replaceChildren();
     const nameEl = document.getElementById(inputId);
     const locked = !!(nameEl && nameEl.dataset.arkProductId);
-    const used = queuedArkProductIds(arkSuggestJobForList(listId));
+    const job = arkSuggestJobForList(listId);
+    const used = queuedArkProductIds(job);
     const visible = products.filter((product) => !used.has(product.key));
     if (!visible.length || locked || !open) {
         host.style.display = 'none';
@@ -5430,28 +5494,41 @@ function renderArkNameSuggestions(listId, inputId, products, open) {
     }
     host.style.display = '';
     visible.forEach((product) => {
+        const transferred = arkProductAlreadyTransferred(job, product);
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'ark-name-option';
+        button.className = transferred ? 'ark-name-option is-transferred' : 'ark-name-option';
+        button.disabled = transferred;
+        const row = document.createElement('span');
+        row.className = 'ark-name-option-row';
         const title = document.createElement('span');
         title.textContent = product.name;
-        button.appendChild(title);
+        row.appendChild(title);
+        if (transferred) {
+            const mark = document.createElement('span');
+            mark.className = 'ark-name-option-done';
+            mark.textContent = 'Siirretty';
+            row.appendChild(mark);
+        }
+        button.appendChild(row);
         if (product.gradusName && product.gradusName !== product.name) {
             const note = document.createElement('span');
             note.className = 'ark-name-option-note';
             note.textContent = product.gradusName;
             button.appendChild(note);
         }
-        button.addEventListener('mousedown', (event) => event.preventDefault());
-        button.addEventListener('click', () => {
-            const input = document.getElementById(inputId);
-            if (!input) return;
-            input.value = product.name;
-            input.dataset.arkProductId = product.key;
-            delete input.dataset.arkListDismissed;
-            host.style.display = 'none';
-            input.focus();
-        });
+        if (!transferred) {
+            button.addEventListener('mousedown', (event) => event.preventDefault());
+            button.addEventListener('click', () => {
+                const input = document.getElementById(inputId);
+                if (!input) return;
+                input.value = product.name;
+                input.dataset.arkProductId = product.key;
+                delete input.dataset.arkListDismissed;
+                host.style.display = 'none';
+                input.focus();
+            });
+        }
         host.appendChild(button);
     });
 }
@@ -5587,6 +5664,57 @@ async function linkArkGradusNames(links) {
     }
     refreshArkNameSuggestions('manualBulkJobNumber', 'manualBulkArkNames', 'manualBulkItemName');
     refreshArkNameSuggestions('scanJobNumber', 'scanArkNames', 'scanItemName');
+}
+
+async function renameArkGradusName(jobNumber, oldName, newName) {
+    const job = String(jobNumber || '').trim();
+    const from = String(oldName || '').trim();
+    const to = String(newName || '').trim();
+    if (!job || !from || !to || from === to) return;
+    const fb = window.firebase;
+    if (!fb || !fb.db || typeof fb.getDoc !== 'function' || typeof fb.updateDoc !== 'function' || typeof fb.doc !== 'function') return;
+    try {
+        const ref = fb.doc(fb.db, 'arkTiedostot', getTuotantoJobDocId(job));
+        const snap = await fb.getDoc(ref);
+        if (!snap.exists()) return;
+        const products = Array.isArray((snap.data() || {}).products)
+            ? snap.data().products.map((item) => ({ ...item }))
+            : [];
+        let changed = false;
+        products.forEach((product) => {
+            const drawing = String(product.name || '').trim();
+            const gradus = String(product.gradusName || '').trim();
+            const extras = Array.isArray(product.gradusNames)
+                ? product.gradusNames.map((name) => String(name || '').trim()).filter(Boolean)
+                : [];
+            let hit = false;
+            if (gradus === from) {
+                product.gradusName = to;
+                hit = true;
+            }
+            if (extras.includes(from)) {
+                product.gradusNames = extras.map((name) => (name === from ? to : name));
+                hit = true;
+            }
+            if (!gradus && !extras.length && drawing === from) {
+                product.gradusName = to;
+                hit = true;
+            }
+            if (hit) changed = true;
+        });
+        if (changed) {
+            const user = fb.auth && fb.auth.currentUser;
+            await fb.updateDoc(ref, {
+                products,
+                updatedAt: fb.serverTimestamp(),
+                updatedBy: (user && user.email) || ''
+            });
+        }
+        arkNameSuggestCache.delete(job);
+    } catch (error) {
+        console.error('ARK-nimen päivitys epäonnistui:', error);
+        showToast('Nimi muutettiin, mutta ARK-nimeä ei päivitetty.', 'warning');
+    }
 }
 
 function saveArkTiedostoDraft(text) {
@@ -15211,6 +15339,8 @@ async function renamePaketitItem(jobNumber, itemName, btn) {
         await writeJobPayloadToFirestore(jobNumber, payload);
     }
 
+    await renameArkGradusName(jobNumber, itemName, trimmedName);
+
     const menu = btn.closest('.dropdown-menu');
     const dropdownToggle = menu?.previousElementSibling;
     if (dropdownToggle && window.bootstrap?.Dropdown) {
@@ -17925,6 +18055,11 @@ function renameMitatItem(jobNumber, itemName, btn) {
 
     dualWriteMitatState(jobNumber);
     syncMitatInputsToFirestore(jobNumber);
+    void renameArkGradusName(jobNumber, itemName, trimmedName).then(() => {
+        if (!isKuormaKoeJob(jobNumber) && !isKoePakettiJob(jobNumber)) return;
+        arkPackageNamesWritten.delete(jobNumber);
+        return syncArkPackageNames(jobNumber, packedItemsForArkPackages(jobNumber));
+    });
 
     const menu = btn.closest('.dropdown-menu');
     const dropdownToggle = menu?.previousElementSibling;
@@ -19719,6 +19854,7 @@ function deleteMitta(jobNumber, itemName) {
         syncMitatInputsToFirestore(jobNumber);
         
         loadMittatView();
+        refreshArkNameSuggestionViews();
         showToast('Mitat poistettu', 'info');
     }
 }
@@ -19883,6 +20019,10 @@ function addManualToQueue() {
     }
     if (!itemName) {
         showToast('Syötä oven / ikkunan nimi ennen lisäystä.', 'warning');
+        return;
+    }
+    if (arkNameAlreadyOnProduction(jobNumber, itemName, readArkProductId('manualBulkItemName'))) {
+        showToast('Tämä tuote on jo siirretty tuotantoon.', 'warning');
         return;
     }
     if (!isNoResultsTransferMode && !rawSize) {
@@ -20856,6 +20996,10 @@ function acceptScanToQueue() {
         showToast('Syötä oven / ikkunan nimi ennen hyväksyntää.', 'warning');
         return;
     }
+    if (arkNameAlreadyOnProduction(jobNumber, itemName, readArkProductId('scanItemName'))) {
+        showToast('Tämä tuote on jo siirretty tuotantoon.', 'warning');
+        return;
+    }
 
     const isNoResultsTransferMode = !isScanDoorWindowMode() && isUmpioviNoResultsMode();
     if (!isNoResultsTransferMode && !rawSize) {
@@ -20985,6 +21129,14 @@ function bulkTransferScanQueue() {
             return;
         }
     }
+    const alreadyTransferred = scanTransferQueue.find((entry) => {
+        const jobNumber = entry.jobNumber || scanBatchJobNumber;
+        return arkNameAlreadyOnProduction(jobNumber, entry.itemName, entry.arkProductId);
+    });
+    if (alreadyTransferred) {
+        showToast('Tämä tuote on jo siirretty tuotantoon.', 'warning');
+        return;
+    }
 
     let saved = 0;
     const arkLinks = [];
@@ -21033,6 +21185,7 @@ function bulkTransferScanQueue() {
     renderScanTransferQueue();
     const jobLabel = [...jobs].join(', ');
     showToast(`Siirretty Tuotantoon: ${saved} tuotetta (työ ${jobLabel})`, 'success');
+    refreshArkNameSuggestionViews();
     if (typeof loadMittatView === 'function') {
         try { loadMittatView(); } catch (e) { /* ohitetaan */ }
     }
@@ -22027,6 +22180,10 @@ function applyScanResult() {
         showToast('Syötä oven / ikkunan nimi ennen hyväksyntää.', 'warning');
         return;
     }
+    if (arkNameAlreadyOnProduction(jobNumber, itemName, readArkProductId('scanItemName'))) {
+        showToast('Tämä tuote on jo siirretty tuotantoon.', 'warning');
+        return;
+    }
 
     const isNoResultsTransferMode = !isScanDoorWindowMode() && isUmpioviNoResultsMode();
     if (!isNoResultsTransferMode && !rawSize) {
@@ -22073,6 +22230,7 @@ function applyScanResult() {
     closeScanReview();
     const countLabel = quantity > 1 ? ` (${quantity} kpl)` : '';
     showToast(`Mitat siirretty: ${jobNumber} - ${itemName}${countLabel}`, 'success');
+    refreshArkNameSuggestionViews();
     if (typeof loadMittatView === 'function') {
         try { loadMittatView(); } catch (e) { /* ohitetaan */ }
     }
