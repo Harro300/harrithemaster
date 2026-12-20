@@ -360,6 +360,16 @@ body.dark-mode .tuotanto-display-options-menu {
     transform: none;
 }
 
+#scanReviewCard {
+    position: relative;
+    z-index: 15;
+    overflow: visible;
+}
+
+#scanReviewCard:hover {
+    transform: none;
+}
+
 .mittat-mode-katselu #tuotantoToolbarActions,
 .mittat-nakyma-overlay #tuotantoToolbarActions {
     display: none !important;
