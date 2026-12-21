@@ -602,11 +602,25 @@
     max-height: 4.5rem;
     overflow: auto;
 }#arkTiedostoModal #arkScanCropText {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
     font-family: var(--mono);
     font-size: 0.9rem;
     font-weight: 600;
     color: var(--teksti);
     overflow-wrap: anywhere;
+}
+#arkTiedostoModal #arkScanCropText:not([readonly]) {
+    cursor: text;
+}
+#arkTiedostoModal #arkScanCropText:focus {
+    outline: none;
+    box-shadow: inset 0 -1px 0 var(--teksti-3);
 }#arkTiedostoModal .arkScan-preview-hint {
     margin: 0;
     padding: 0 16px 8px;

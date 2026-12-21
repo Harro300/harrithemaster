@@ -1689,12 +1689,33 @@ h5 {
 }
 
 .ark-name-option.is-selected,
-.ark-name-option.is-selected:hover,
-.ark-name-option.is-selected:disabled {
+.ark-name-option.is-selected:hover {
     cursor: default;
     background: var(--bg-tertiary);
     color: var(--text-primary);
     opacity: 1;
+}
+
+.ark-name-option-clear {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.ark-name-option-clear:hover,
+.ark-name-option-clear:focus-visible {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    outline: none;
 }
 
 .ark-name-option-done {

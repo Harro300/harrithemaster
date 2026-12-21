@@ -657,6 +657,7 @@
         if (!cand || !item) return;
         var d = clientDeltaToPdf(item, e.clientX - cropDrag.startX, e.clientY - cropDrag.startY);
         cand.crop = clampCrop(applyHandle(cropDrag.startBox, cropDrag.handle, d.x, d.y, item), item);
+        delete cand.editedFull;
         syncOverlay(item);
         if (!cropDrag.frame) cropDrag.frame = requestAnimationFrame(function () {
             if (cropDrag) cropDrag.frame = null;
@@ -843,17 +844,26 @@
         var cand = has && candidates[activeIndex];
         var item = has && findPreviewItem(cand.file);
         var loading = item && item.loading;
-        var text = has && !loading ? selectionText(cand) : '';
-        var shown = text || (cand && cand.status === 'accepted' ? cand.full : '');
+        var cropText = has && !loading ? selectionText(cand) : '';
+        var edited = cand && cand.editedFull != null;
+        var text = edited ? String(cand.editedFull).trim() : (cropText || (cand && cand.status === 'accepted' ? cand.full : ''));
+        var field = $('arkScanCropText');
         $('arkScanPreviewTarget').textContent = has ? 'Osuma ' + (activeIndex + 1) + ' / ' + candidates.length + ' · ' + cand.query : 'Esikatselu';
-        $('arkScanCropText').textContent = loading ? 'Kohdistetaan…' : (shown || (has ? 'Ei tekstiä' : '–'));
+        if (field) {
+            var status = loading ? 'Kohdistetaan…' : (!has ? '–' : (!text && !edited ? 'Ei tekstiä' : ''));
+            field.readOnly = !!status || !!loading;
+            if (status) field.value = status;
+            else if (document.activeElement !== field) field.value = text;
+        }
         $('arkScanFocusBtn').disabled = !has || !!loading;
         $('arkScanResetBtn').disabled = !!loading;
         $('arkScanRestoreBtn').disabled = !has || !!loading;
+        var restoreText = $('arkScanRestoreTextBtn');
+        if (restoreText) restoreText.disabled = !has || !!loading || !cropText;
         var accept = $('arkScanAcceptBtn');
         var skip = $('arkScanSkipBtn');
         var prev = $('arkScanPrevBtn');
-        if (accept) accept.disabled = !text;
+        if (accept) accept.disabled = !text || !!loading;
         if (skip) skip.disabled = !has || !!loading;
         if (prev) prev.disabled = !has || activeIndex <= 0;
     }
@@ -958,7 +968,7 @@
         if (activeIndex == null || !candidates[activeIndex]) return;
         var cand = candidates[activeIndex];
         var crop = cand.crop || cand.bbox;
-        var text = selectionText(cand);
+        var text = cand.editedFull != null ? String(cand.editedFull).trim() : selectionText(cand);
         if (!text) return;
         cand.status = 'accepted';
         cand.full = text;
@@ -1599,8 +1609,34 @@
             var cand = candidates[activeIndex];
             if (!cand) return;
             cand.crop = copyBBox(cand.bbox);
+            delete cand.editedFull;
             focusHit(activeIndex);
         });
+        var restoreTextBtn = $('arkScanRestoreTextBtn');
+        if (restoreTextBtn) restoreTextBtn.addEventListener('click', function () {
+            var cand = activeIndex != null ? candidates[activeIndex] : null;
+            if (!cand) return;
+            var cropText = selectionText(cand);
+            if (!cropText) return;
+            delete cand.editedFull;
+            var field = $('arkScanCropText');
+            if (field) {
+                field.readOnly = false;
+                field.value = cropText;
+            }
+            updateCropButtons();
+        });
+        var cropName = $('arkScanCropText');
+        if (cropName && !cropName.dataset.bound) {
+            cropName.dataset.bound = '1';
+            cropName.addEventListener('input', function () {
+                var cand = activeIndex != null ? candidates[activeIndex] : null;
+                if (!cand || cropName.readOnly) return;
+                cand.editedFull = cropName.value;
+                var accept = $('arkScanAcceptBtn');
+                if (accept) accept.disabled = !String(cropName.value || '').trim();
+            });
+        }
         var acceptBtn = $('arkScanAcceptBtn');
         if (acceptBtn) acceptBtn.addEventListener('click', acceptCrop);
         var skipBtn = $('arkScanSkipBtn');

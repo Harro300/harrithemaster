@@ -64,6 +64,7 @@
             var ox = tx[4];
             var oy = tx[5];
             var vertical = Math.abs(tx[0]) < Math.abs(tx[1]);
+            var readsUp = vertical && tx[1] < 0;
             var wpx = (it.width || 0) * scale;
             var hlen = Math.hypot(tx[2], tx[3]);
             var hpx = (it.height || 0) * scale || hlen || 10;
@@ -102,6 +103,7 @@
                     w: Math.abs(ax * (end - start)) + Math.abs(hx * (ascent - descent)),
                     h: Math.abs(ay * (end - start)) + Math.abs(hy * (ascent - descent)),
                     vertical: vertical,
+                    readsUp: readsUp,
                     page: pageNum,
                     file: fileName
                 });
@@ -281,8 +283,11 @@
             return cx >= crop.x && cy >= crop.y &&
                 cx <= crop.x + crop.w && cy <= crop.y + crop.h;
         });
+        var upward = picked.length > 0 && picked.every(function (it) {
+            return it.vertical && it.readsUp;
+        });
         picked.sort(function (a, b) {
-            if (Math.abs(a.y - b.y) > 4) return a.y - b.y;
+            if (Math.abs(a.y - b.y) > 4) return upward ? b.y - a.y : a.y - b.y;
             return a.x - b.x;
         });
         return picked.map(function (it) {

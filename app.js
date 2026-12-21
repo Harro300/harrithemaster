@@ -5495,23 +5495,35 @@ function renderArkNameSuggestions(listId, inputId, products, open) {
             return;
         }
         host.style.display = '';
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'ark-name-option is-selected';
-        button.disabled = true;
+        const selectedRow = document.createElement('div');
+        selectedRow.className = 'ark-name-option is-selected';
         const row = document.createElement('span');
         row.className = 'ark-name-option-row';
         const title = document.createElement('span');
         title.textContent = selected.name;
         row.appendChild(title);
-        button.appendChild(row);
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'ark-name-option-clear';
+        clear.setAttribute('aria-label', 'Poista tuotevalinta');
+        clear.textContent = '×';
+        clear.addEventListener('mousedown', (event) => event.preventDefault());
+        clear.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            clearArkProductId(inputId);
+            showArkNameList(listId, inputId);
+            if (nameEl) nameEl.focus();
+        });
+        row.appendChild(clear);
+        selectedRow.appendChild(row);
         if (selected.gradusName && selected.gradusName !== selected.name) {
             const note = document.createElement('span');
             note.className = 'ark-name-option-note';
             note.textContent = selected.gradusName;
-            button.appendChild(note);
+            selectedRow.appendChild(note);
         }
-        host.appendChild(button);
+        host.appendChild(selectedRow);
         return;
     }
     if (!visible.length || !open) {
