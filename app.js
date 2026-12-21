@@ -5488,7 +5488,33 @@ function renderArkNameSuggestions(listId, inputId, products, open) {
     const job = arkSuggestJobForList(listId);
     const used = queuedArkProductIds(job);
     const visible = products.filter((product) => !used.has(product.key));
-    if (!visible.length || locked || !open) {
+    if (locked) {
+        const selected = products.find((product) => product.key === nameEl.dataset.arkProductId);
+        if (!selected) {
+            host.style.display = 'none';
+            return;
+        }
+        host.style.display = '';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ark-name-option is-selected';
+        button.disabled = true;
+        const row = document.createElement('span');
+        row.className = 'ark-name-option-row';
+        const title = document.createElement('span');
+        title.textContent = selected.name;
+        row.appendChild(title);
+        button.appendChild(row);
+        if (selected.gradusName && selected.gradusName !== selected.name) {
+            const note = document.createElement('span');
+            note.className = 'ark-name-option-note';
+            note.textContent = selected.gradusName;
+            button.appendChild(note);
+        }
+        host.appendChild(button);
+        return;
+    }
+    if (!visible.length || !open) {
         host.style.display = 'none';
         return;
     }
@@ -5525,7 +5551,7 @@ function renderArkNameSuggestions(listId, inputId, products, open) {
                 input.value = product.name;
                 input.dataset.arkProductId = product.key;
                 delete input.dataset.arkListDismissed;
-                host.style.display = 'none';
+                renderArkNameSuggestions(listId, inputId, arkNameSuggestLists.get(listId) || [], false);
                 input.focus();
             });
         }
@@ -5535,7 +5561,10 @@ function renderArkNameSuggestions(listId, inputId, products, open) {
 
 function showArkNameList(listId, inputId) {
     const nameEl = document.getElementById(inputId);
-    if (nameEl && nameEl.dataset.arkProductId) return;
+    if (nameEl && nameEl.dataset.arkProductId) {
+        renderArkNameSuggestions(listId, inputId, arkNameSuggestLists.get(listId) || [], false);
+        return;
+    }
     if (nameEl) delete nameEl.dataset.arkListDismissed;
     renderArkNameSuggestions(listId, inputId, arkNameSuggestLists.get(listId) || [], true);
 }
@@ -5586,12 +5615,14 @@ function bindArkNameSuggestionInputs() {
             nameEl.dataset.arkNameBound = '1';
             nameEl.dataset.arkListId = listId;
             nameEl.addEventListener('focus', () => {
-                if (nameEl.dataset.arkProductId) return;
                 showArkNameList(listId, nameId);
             });
             nameEl.addEventListener('input', () => {
+                if (nameEl.dataset.arkProductId) {
+                    showArkNameList(listId, nameId);
+                    return;
+                }
                 if (nameEl.value.trim()) return;
-                delete nameEl.dataset.arkProductId;
                 showArkNameList(listId, nameId);
             });
         }
@@ -5603,6 +5634,7 @@ function bindArkNameSuggestionInputs() {
             const host = document.getElementById(listId);
             const nameEl = document.getElementById(nameId);
             if (!host || !nameEl || host.style.display === 'none') return;
+            if (nameEl.dataset.arkProductId) return;
             if (host.contains(event.target) || event.target === nameEl) return;
             nameEl.dataset.arkListDismissed = '1';
             host.style.display = 'none';

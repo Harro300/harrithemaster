@@ -370,6 +370,16 @@ body.dark-mode .tuotanto-display-options-menu {
     transform: none;
 }
 
+@media (min-width: 992px) {
+    .tuotantotiedot-nimi {
+        width: 31.25%;
+    }
+
+    .tuotantotiedot-koko {
+        width: 18.75%;
+    }
+}
+
 .mittat-mode-katselu #tuotantoToolbarActions,
 .mittat-nakyma-overlay #tuotantoToolbarActions {
     display: none !important;
@@ -1675,7 +1685,16 @@ h5 {
 .ark-name-option.is-transferred,
 .ark-name-option.is-transferred:hover {
     cursor: default;
-    background: transparent;
+    background: #e7f6ec;
+}
+
+.ark-name-option.is-selected,
+.ark-name-option.is-selected:hover,
+.ark-name-option.is-selected:disabled {
+    cursor: default;
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    opacity: 1;
 }
 
 .ark-name-option-done {
