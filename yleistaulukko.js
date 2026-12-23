@@ -204,8 +204,9 @@
                 const number = String(cart || '').trim();
                 if (!number) return '';
                 if (welderByCart.has(number)) return welderByCart.get(number);
+                const stored = typeof hitsausKarryHitsaajaNimi === 'function' ? hitsausKarryHitsaajaNimi(jobNumber, number) : '';
                 const holder = typeof hitsausKarryHolder === 'function' ? hitsausKarryHolder(jobNumber, number) : null;
-                const name = holder && holder.name ? String(holder.name) : '';
+                const name = stored || (holder && holder.name ? String(holder.name) : '');
                 welderByCart.set(number, name);
                 return name;
             }

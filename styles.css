@@ -6337,6 +6337,17 @@ button.kk-move-day {
     outline-offset: 2px;
 }
 
+.tk-chip.is-listotus-active {
+    border-width: 2px;
+    background: var(--tk-accent-soft);
+    border-color: var(--tk-accent);
+}
+
+.tk-chip.is-listotus-active .tk-count {
+    background: var(--tk-accent);
+    color: #fff;
+}
+
 .tk-dialog {
     width: min(960px, calc(100vw - 32px));
     max-height: calc(100vh - 64px);

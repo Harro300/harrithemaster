@@ -12065,6 +12065,7 @@ function omitPendingKokoonpanijatState(state) {
         greenJobs: greenJobs,
         greenMarkedAt: state.greenMarkedAt || {},
         karryVaraukset: karryVaraukset,
+        karryHitsaajat: state.karryHitsaajat || {},
         deletedIds: deletedKokoonpanijaIdList()
     };
 }
@@ -12130,6 +12131,7 @@ function deleteJobTekijat(jobNumber) {
         saveJobTekijatAll(all);
     }
     clearGreenJobsForJob(jobNumber);
+    clearHitsausKarryHitsaajatForJob(jobNumber);
 }
 
 function getGreenJobs() {
@@ -12192,6 +12194,104 @@ function hitsausKarryHolder(jobNumber, cart) {
     if (!holderId) return null;
     const worker = getHitsausWorkers().find((item) => item.id === holderId);
     return { id: holderId, name: worker ? worker.name : '' };
+}
+
+function normalizeHitsausKarryHitsaajat(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).forEach((jobNumber) => {
+        const carts = raw[jobNumber];
+        if (!carts || typeof carts !== 'object' || Array.isArray(carts)) return;
+        const jobKey = String(jobNumber || '').trim();
+        if (!jobKey) return;
+        const next = {};
+        Object.keys(carts).forEach((cart) => {
+            const row = carts[cart];
+            const cartKey = String(cart || '').trim();
+            if (!cartKey || !row || typeof row !== 'object') return;
+            const id = String(row.id || '').trim();
+            const name = String(row.name || '').trim();
+            if (!id && !name) return;
+            next[cartKey] = { id: id, name: name };
+        });
+        if (Object.keys(next).length) out[jobKey] = next;
+    });
+    return out;
+}
+
+function getHitsausKarryHitsaajat() {
+    try {
+        return normalizeHitsausKarryHitsaajat(JSON.parse(localStorage.getItem('hitsausKarryHitsaajat') || '{}'));
+    } catch (error) {
+        return {};
+    }
+}
+
+function writeHitsausKarryHitsaajat(map) {
+    localStorage.setItem('hitsausKarryHitsaajat', JSON.stringify(normalizeHitsausKarryHitsaajat(map)));
+}
+
+function hitsausWorkerName(userId) {
+    const key = String(userId || '');
+    const worker = getHitsausWorkers().find((item) => item.id === key);
+    if (worker && worker.name) return worker.name;
+    const person = getKokoonpanijat().find((item) => item.id === key);
+    return person && person.name ? person.name : '';
+}
+
+function recordHitsausKarryHitsaaja(jobNumber, cart, userId) {
+    const jobKey = String(jobNumber || '').trim();
+    const cartKey = String(cart || '').trim();
+    const id = String(userId || '').trim();
+    if (!jobKey || !cartKey || !id) return;
+    const map = getHitsausKarryHitsaajat();
+    if (!map[jobKey]) map[jobKey] = {};
+    map[jobKey][cartKey] = { id: id, name: hitsausWorkerName(id) };
+    writeHitsausKarryHitsaajat(map);
+}
+
+function hitsausKarryHitsaajaNimi(jobNumber, cart) {
+    const holder = hitsausKarryHolder(jobNumber, cart);
+    if (holder && holder.name) return String(holder.name);
+    const jobKey = String(jobNumber || '').trim();
+    const cartKey = String(cart || '').trim();
+    const row = getHitsausKarryHitsaajat()[jobKey] && getHitsausKarryHitsaajat()[jobKey][cartKey];
+    if (!row) return '';
+    if (row.name) return String(row.name);
+    return hitsausWorkerName(row.id);
+}
+
+function remapHitsausKarryHitsaajat(fromJob, toJob) {
+    const map = getHitsausKarryHitsaajat();
+    const fromKey = String(fromJob);
+    if (!(fromKey in map)) return false;
+    map[String(toJob)] = map[fromKey];
+    delete map[fromKey];
+    writeHitsausKarryHitsaajat(map);
+    return true;
+}
+
+function clearHitsausKarryHitsaajatForJob(jobNumber) {
+    const map = getHitsausKarryHitsaajat();
+    const jobKey = String(jobNumber);
+    if (!(jobKey in map)) return;
+    delete map[jobKey];
+    writeHitsausKarryHitsaajat(map);
+    void syncKokoonpanijatToFirestore();
+}
+
+function removeHitsausTekijaFromJob(userId, jobNumber) {
+    const userKey = String(userId || '');
+    const jobKey = String(jobNumber || '');
+    if (!userKey || !jobKey || !isHitsausWorkerId(userKey)) return false;
+    const ids = getJobTekijaIds(jobKey);
+    if (!ids.includes(userKey)) return false;
+    const all = getJobTekijatAll();
+    const next = ids.filter((id) => id !== userKey);
+    if (next.length) all[jobKey] = next;
+    else delete all[jobKey];
+    localStorage.setItem('jobTekijat', JSON.stringify(all));
+    return true;
 }
 
 function openHitsausCarts(jobNumber) {
@@ -12257,40 +12357,41 @@ function releaseHitsausKarry(userId) {
 function refreshHitsausKarryAfterWeld(jobNumber) {
     const map = getHitsausKarryVaraukset();
     const green = getGreenJobs();
-    const open = openHitsausCarts(jobNumber);
-    const openSet = new Set(open);
+    const openSet = new Set(openHitsausCarts(jobNumber));
     const finished = [];
-    let changed = false;
+    let cartChanged = false;
+    let greenChanged = false;
+    let namesChanged = false;
     Object.keys(map).forEach((userId) => {
         const row = map[userId];
         if (!row || String(row.jobNumber) !== String(jobNumber)) return;
         const stillGreen = String(green[userId] || '') === String(jobNumber);
         if (!stillGreen) {
             delete map[userId];
-            changed = true;
+            cartChanged = true;
             return;
         }
         if (!openSet.has(row.cart)) {
+            recordHitsausKarryHitsaaja(jobNumber, row.cart, userId);
             finished.push(userId);
             delete map[userId];
-            changed = true;
+            cartChanged = true;
         }
     });
-    const taken = new Set();
-    Object.keys(map).forEach((userId) => {
-        const row = map[userId];
-        if (row && String(row.jobNumber) === String(jobNumber) && openSet.has(row.cart)) taken.add(row.cart);
-    });
     finished.forEach((userId) => {
-        if (String(green[userId] || '') !== String(jobNumber)) return;
-        const next = open.find((cart) => !taken.has(cart));
-        if (!next) return;
-        taken.add(next);
-        map[userId] = { jobNumber: String(jobNumber), cart: next };
-        changed = true;
+        if (String(green[userId] || '') === String(jobNumber)) {
+            delete green[userId];
+            greenChanged = true;
+        }
+        if (removeHitsausTekijaFromJob(userId, jobNumber)) namesChanged = true;
+        if (pendingKarryPick && String(pendingKarryPick.userId) === String(userId)) pendingKarryPick = null;
     });
-    if (!changed) return;
-    saveHitsausKarryVaraukset(map);
+    if (greenChanged) {
+        if (!jobHasGreenTekijaFrom(green, jobNumber)) removeGreenMarkedAt(jobNumber);
+        localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
+    }
+    if (cartChanged) writeHitsausKarryVaraukset(map);
+    if (cartChanged || greenChanged || namesChanged) void syncKokoonpanijatToFirestore();
 }
 
 function normalizeKokoonpanijatState(data) {
@@ -12323,7 +12424,10 @@ function normalizeKokoonpanijatState(data) {
         if (Number.isFinite(ts)) greenMarkedAt[String(jobNumber)] = ts;
     });
     const karryVaraukset = normalizeHitsausKarryVaraukset(data?.karryVaraukset);
-    return { users, assignments, greenJobs, greenMarkedAt, karryVaraukset, deletedIds: normalizeDeletedKokoonpanijaIds(data?.deletedIds) };
+    const karryHitsaajat = data && Object.prototype.hasOwnProperty.call(data, 'karryHitsaajat')
+        ? normalizeHitsausKarryHitsaajat(data.karryHitsaajat)
+        : getHitsausKarryHitsaajat();
+    return { users, assignments, greenJobs, greenMarkedAt, karryVaraukset, karryHitsaajat, deletedIds: normalizeDeletedKokoonpanijaIds(data?.deletedIds) };
 }
 
 function buildKokoonpanijatPayload() {
@@ -12333,6 +12437,7 @@ function buildKokoonpanijatPayload() {
         greenJobs: getGreenJobs(),
         greenMarkedAt: getGreenMarkedAtAll(),
         karryVaraukset: getHitsausKarryVaraukset(),
+        karryHitsaajat: getHitsausKarryHitsaajat(),
         deletedIds: deletedKokoonpanijaIdList()
     };
 }
@@ -12359,8 +12464,16 @@ function stableStringifyKokoonpanijat(state) {
         const row = normalized.karryVaraukset[userId];
         karryVaraukset[userId] = { jobNumber: row.jobNumber, cart: row.cart };
     });
+    const karryHitsaajat = {};
+    Object.keys(normalized.karryHitsaajat || {}).sort().forEach((jobNumber) => {
+        const carts = normalized.karryHitsaajat[jobNumber] || {};
+        karryHitsaajat[jobNumber] = {};
+        Object.keys(carts).sort().forEach((cart) => {
+            karryHitsaajat[jobNumber][cart] = { id: carts[cart].id, name: carts[cart].name };
+        });
+    });
     const deletedIds = [...new Set(normalized.deletedIds)].sort();
-    return JSON.stringify({ users, assignments, greenJobs, greenMarkedAt, karryVaraukset, deletedIds });
+    return JSON.stringify({ users, assignments, greenJobs, greenMarkedAt, karryVaraukset, karryHitsaajat, deletedIds });
 }
 
 function kokoonpanijatStateEqual(a, b) {
@@ -12374,6 +12487,7 @@ function applyKokoonpanijatPayloadToLocalStorage(data) {
     localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(normalized.greenJobs));
     localStorage.setItem('kokoonpanijaGreenMarkedAt', JSON.stringify(normalized.greenMarkedAt));
     localStorage.setItem('hitsausKarryVaraukset', JSON.stringify(normalized.karryVaraukset || {}));
+    localStorage.setItem('hitsausKarryHitsaajat', JSON.stringify(normalized.karryHitsaajat || {}));
 }
 
 async function syncKokoonpanijatToFirestore() {
@@ -12458,6 +12572,7 @@ function clearTekijaGreenJob(userId) {
     if (oldJob && !jobHasGreenTekijaFrom(green, oldJob)) removeGreenMarkedAt(oldJob);
     localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
     releaseHitsausKarry(userId);
+    removeHitsausTekijaFromJob(userId, oldJob);
     if (pendingKarryPick && String(pendingKarryPick.userId) === String(userId)) pendingKarryPick = null;
     void syncKokoonpanijatToFirestore();
 }
@@ -12483,6 +12598,7 @@ function remapGreenJobs(fromJob, toJob) {
         karryt[userId] = { jobNumber: String(toJob), cart: karryt[userId].cart };
         changed = true;
     });
+    if (remapHitsausKarryHitsaajat(fromJob, toJob)) changed = true;
     if (!changed) return;
     localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
     writeHitsausKarryVaraukset(karryt);
@@ -12547,7 +12663,10 @@ function assignHitsausCartToWelder(userId, jobNumber, cart) {
         if (prevJob && !jobHasGreenTekijaFrom(green, prevJob)) removeGreenMarkedAt(prevJob);
     }
     localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
-    if (prevJob !== thisJob) releaseHitsausKarry(userKey);
+    if (prevJob !== thisJob) {
+        releaseHitsausKarry(userKey);
+        if (prevJob) removeHitsausTekijaFromJob(userKey, prevJob);
+    }
     const map = getHitsausKarryVaraukset();
     map[userKey] = { jobNumber: thisJob, cart: cartKey };
     writeHitsausKarryVaraukset(map);
@@ -12609,6 +12728,7 @@ function toggleTekijaGreenJob(userId, jobNumber) {
         if (!jobHasGreenTekijaFrom(green, thisJob)) removeGreenMarkedAt(thisJob);
         localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
         releaseHitsausKarry(userId);
+        removeHitsausTekijaFromJob(userId, thisJob);
         if (pendingKarryPick && String(pendingKarryPick.userId) === String(userId)) pendingKarryPick = null;
     } else {
         green[userId] = thisJob;
@@ -12616,6 +12736,7 @@ function toggleTekijaGreenJob(userId, jobNumber) {
         if (prevJob && !jobHasGreenTekijaFrom(green, prevJob)) removeGreenMarkedAt(prevJob);
         localStorage.setItem('kokoonpanijaGreenJobs', JSON.stringify(green));
         releaseHitsausKarry(userId);
+        if (prevJob && prevJob !== thisJob) removeHitsausTekijaFromJob(userId, prevJob);
         beginHitsausKarryPick(userId, thisJob);
     }
     void syncKokoonpanijatToFirestore();
@@ -13077,7 +13198,11 @@ function getHitsausTekijatForJob(jobNumber) {
 function getVisibleTekijatForJob(jobNumber) {
     const users = currentRosterPeople();
     const ids = new Set(getJobTekijaIds(jobNumber));
-    return users.filter((user) => ids.has(user.id));
+    const visible = users.filter((user) => ids.has(user.id));
+    if (selectedKokoonpanijaOsasto() === 'hitsaus') {
+        return visible.filter((user) => isTekijaGreenOnJob(user.id, jobNumber));
+    }
+    return visible;
 }
 
 function getTekijaNamesForJob(jobNumber) {

@@ -201,11 +201,9 @@
                 const stageNames = grouped[stage];
                 if (!stageNames.length) return;
                 const marked = activePeople.length ? greenPeople(activePeople, jobNumber) : [];
-                if (!marked.length) {
-                    queues[stage].push(chipRecord(base, stageNames));
-                    return;
-                }
                 const record = chipRecord(base, stageNames);
+                if (marked.length) record.inProgress = true;
+                queues[stage].push(record);
                 marked.forEach((person) => lanes.set(person.id, record));
             }
 
@@ -234,6 +232,7 @@
         const node = document.createElement('button');
         node.type = 'button';
         node.className = className;
+        if (item.inProgress && dragKind === 'listotus' && !fromLane) node.classList.add('is-listotus-active');
         const cartLabel = dragKind === 'hitsaus' && !fromLane && item.cart ? ' (K' + String(item.cart) + ')' : '';
         const label = item.jobNumber + cartLabel + ', ' + item.count + (item.count === 1 ? ' tuote' : ' tuotetta') + '. Näytä tuotteet';
         node.title = item.names.join(', ');
@@ -532,7 +531,7 @@
                     tehty: !!done[key],
                     packed: !!packed[key]
                 });
-                if (stage === 'listotus') onBelt.push(name);
+                if (stage === 'listotus' || stage === 'tehty' || stage === 'pakattu') onBelt.push(name);
                 else upcoming.push(name);
             });
             ordered = onBelt;
