@@ -20,6 +20,7 @@
     var lastMissing = [];
     var lastFileCount = 0;
     var lastPreview = null;
+    var visiblePreviewFile = null;
     var activeIndex = null;
     var pdfCache = {};
     var focusSeq = 0;
@@ -189,7 +190,10 @@
         if (host) host.innerHTML = '';
         if (preview) preview.style.display = 'none';
         lastPreview = null;
+        visiblePreviewFile = null;
         activeIndex = null;
+        closeDrawingPicker();
+        updateDrawingPicker();
         clearPdfCache();
     }
 
@@ -207,6 +211,59 @@
             if (lastPreview[i].fileName === fileName) return lastPreview[i];
         }
         return lastPreview[0] || null;
+    }
+
+    function findPreviewItemExact(fileName) {
+        if (!lastPreview) return null;
+        for (var i = 0; i < lastPreview.length; i++) {
+            if (lastPreview[i].fileName === fileName) return lastPreview[i];
+        }
+        return null;
+    }
+
+    function closeDrawingPicker() {
+        var btn = $('arkScanPickDrawingBtn');
+        var menu = $('arkScanPickDrawingMenu');
+        if (menu) menu.hidden = true;
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function updateDrawingPicker() {
+        var wrap = $('arkScanPickDrawingWrap');
+        var btn = $('arkScanPickDrawingBtn');
+        var menu = $('arkScanPickDrawingMenu');
+        var count = lastPreview ? lastPreview.length : 0;
+        if (wrap) wrap.hidden = count <= 1;
+        if (btn) btn.disabled = count <= 1;
+        if (!menu) return;
+        if (count <= 1) {
+            menu.innerHTML = '';
+            closeDrawingPicker();
+            return;
+        }
+        menu.innerHTML = lastPreview.map(function (item) {
+            var current = item.fileName === visiblePreviewFile;
+            return '<button type="button" class="arkScan-drawing-pick-option' +
+                (current ? ' is-current' : '') +
+                '" role="option" data-file="' + escapeHtml(item.fileName) +
+                '" aria-selected="' + (current ? 'true' : 'false') + '">' +
+                escapeHtml(item.fileName) + '</button>';
+        }).join('');
+    }
+
+    function showOnlyPreviewFile(fileName) {
+        if (!lastPreview || !lastPreview.length) {
+            visiblePreviewFile = null;
+            updateDrawingPicker();
+            return null;
+        }
+        var item = findPreviewItemExact(fileName) || lastPreview[0];
+        visiblePreviewFile = item.fileName;
+        lastPreview.forEach(function (other) {
+            other.wrap.hidden = other !== item;
+        });
+        updateDrawingPicker();
+        return item;
     }
 
     function drawHighlights(canvas, hits, scale, origin) {
@@ -308,7 +365,12 @@
             var styles = getComputedStyle(host);
             var pad = (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0);
             var gap = parseFloat(styles.rowGap || styles.gap) || 0;
-            var count = host.querySelectorAll('.arkScan-scan-pdf-preview-item').length || 1;
+            var items = host.querySelectorAll('.arkScan-scan-pdf-preview-item');
+            var count = 0;
+            for (var vi = 0; vi < items.length; vi++) {
+                if (!items[vi].hidden) count++;
+            }
+            count = count || 1;
             var name = vp.parentElement.querySelector('.arkScan-scan-pdf-preview-name');
             vh = Math.floor((host.clientHeight - pad - gap * Math.max(0, count - 1)) / count
                 - (name ? name.offsetHeight + gap : 0));
@@ -857,6 +919,7 @@
         }
         $('arkScanFocusBtn').disabled = !has || !!loading;
         $('arkScanResetBtn').disabled = !!loading;
+        updateDrawingPicker();
         $('arkScanRestoreBtn').disabled = !has || !!loading;
         var restoreText = $('arkScanRestoreTextBtn');
         if (restoreText) restoreText.disabled = !has || !!loading || !cropText;
@@ -872,11 +935,36 @@
         if (!lastPreview) return;
         focusSeq++;
         endCropDrag();
+        closeDrawingPicker();
+        var visible = showOnlyPreviewFile(visiblePreviewFile);
         lastPreview.forEach(function (item) {
             item.loading = false;
             restoreOverview(item);
             redrawHighlights(item);
         });
+        if (visible) restoreOverview(visible);
+        updateCropButtons();
+        requestAnimationFrame(syncActiveOverlay);
+    }
+
+    async function choosePreviewDrawing(fileName) {
+        closeDrawingPicker();
+        if (!lastPreview) return;
+        var item = findPreviewItemExact(fileName);
+        if (!item) return;
+        showOnlyPreviewFile(item.fileName);
+        var cand = activeIndex != null ? candidates[activeIndex] : null;
+        if (cand && cand.file === item.fileName) {
+            await focusHit(activeIndex);
+            return;
+        }
+        focusSeq++;
+        endCropDrag();
+        item.loading = false;
+        await nextFrame();
+        restoreOverview(item);
+        redrawHighlights(item);
+        hideOverlays();
         updateCropButtons();
         requestAnimationFrame(syncActiveOverlay);
     }
@@ -890,6 +978,7 @@
         updateSelectedRow();
 
         var hit = candidates[index];
+        showOnlyPreviewFile(hit.file);
         var item = findPreviewItem(hit.file);
         if (!item) return;
         item.loading = true;
@@ -1119,11 +1208,13 @@
                 var rendered = [];
                 for (var p = 0; p < selectedFiles.length; p++) {
                     var item = await createPreviewItem(selectedFiles[p], extractScale, 1);
+                    item.wrap.hidden = rendered.length > 0;
                     host.appendChild(item.wrap);
                     rendered.push(item);
                 }
                 preview.style.display = '';
                 lastPreview = rendered;
+                showOnlyPreviewFile(candidates[0] ? candidates[0].file : (rendered[0] && rendered[0].fileName));
             }
 
             renderReview();
@@ -1534,6 +1625,10 @@
             candidates.push({
                 query: query,
                 full: full,
+                gradusName: String(product.gradusName || '').trim(),
+                gradusNames: Array.isArray(product.gradusNames) ? product.gradusNames.map(function (name) {
+                    return String(name || '').trim();
+                }).filter(Boolean) : [],
                 page: page,
                 file: fileName,
                 bbox: copyBBox(box),
@@ -1555,7 +1650,19 @@
         if (token !== restoreToken) return false;
         var host = $('arkScanPreviewHost');
         var preview = $('arkScanPreview');
-        var first = candidates[0];
+        var focusName = String((payload && payload.focusName) || '').trim();
+        var focusIndex = 0;
+        var focusFound = !focusName;
+        if (focusName) {
+            for (i = 0; i < candidates.length; i++) {
+                if (candidateMatchesFocusName(candidates[i], focusName)) {
+                    focusIndex = i;
+                    focusFound = true;
+                    break;
+                }
+            }
+        }
+        var first = candidates[focusIndex] || candidates[0];
         if (host && preview) {
             host.innerHTML = '';
             var rendered = [];
@@ -1565,18 +1672,31 @@
                 var startPage = first && first.file === file.name ? (first.page || 1) : 1;
                 var item = await createPreviewItem(file, 1, startPage);
                 if (token !== restoreToken) return false;
+                item.wrap.hidden = rendered.length > 0;
                 host.appendChild(item.wrap);
                 rendered.push(item);
             }
             preview.style.display = selectedFiles.length ? '' : 'none';
             lastPreview = rendered;
+            showOnlyPreviewFile(first ? first.file : (rendered[0] && rendered[0].fileName));
         }
         renderReview();
-        if (candidates.length) await focusHit(0, { quiet: true });
+        if (candidates.length) await focusHit(focusFound ? focusIndex : 0, { quiet: true });
         if (token !== restoreToken) return false;
         await nextFrame();
         finishRestore();
-        return true;
+        return { ok: true, focusFound: focusFound };
+    }
+
+    function candidateMatchesFocusName(cand, name) {
+        var want = String(name || '').trim();
+        if (!cand || !want) return false;
+        if (cand.full === want || cand.query === want || cand.gradusName === want) return true;
+        var extra = Array.isArray(cand.gradusNames) ? cand.gradusNames : [];
+        for (var i = 0; i < extra.length; i++) {
+            if (extra[i] === want) return true;
+        }
+        return false;
     }
 
     function clearAll() {
@@ -1605,6 +1725,35 @@
         $('arkScanFocusBtn').addEventListener('click', function () {
             if (activeIndex != null) focusHit(activeIndex);
         });
+        var pickBtn = $('arkScanPickDrawingBtn');
+        var pickMenu = $('arkScanPickDrawingMenu');
+        var pickWrap = $('arkScanPickDrawingWrap');
+        if (pickBtn && pickMenu && pickWrap && !pickWrap.dataset.bound) {
+            pickWrap.dataset.bound = '1';
+            pickBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                if (pickBtn.disabled) return;
+                var open = pickMenu.hidden;
+                if (open) {
+                    updateDrawingPicker();
+                    pickMenu.hidden = false;
+                    pickBtn.setAttribute('aria-expanded', 'true');
+                } else {
+                    closeDrawingPicker();
+                }
+            });
+            pickMenu.addEventListener('click', function (e) {
+                var option = e.target.closest('[data-file]');
+                if (!option) return;
+                choosePreviewDrawing(option.getAttribute('data-file'));
+            });
+            document.addEventListener('click', function (e) {
+                if (!pickWrap.contains(e.target)) closeDrawingPicker();
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') closeDrawingPicker();
+            });
+        }
         $('arkScanRestoreBtn').addEventListener('click', function () {
             var cand = candidates[activeIndex];
             if (!cand) return;
@@ -1646,7 +1795,7 @@
         window.addEventListener('resize', function () {
             if (!lastPreview) return;
             lastPreview.forEach(function (item) {
-                if (item.loading) return;
+                if (item.loading || item.wrap.hidden) return;
                 if (!item.cropped) {
                     clearWheelZoom(item);
                     syncOverlay(item);

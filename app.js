@@ -5188,13 +5188,14 @@ function openArkTiedosto() {
 
 let arkRestoreBusy = false;
 
-async function openSavedArkScanner(jobNumber) {
+async function openSavedArkScanner(jobNumber, itemName) {
     if (arkRestoreBusy || !isKuormaShownInProduction()) return;
     const fb = window.firebase;
     if (!fb || !fb.db || !fb.doc || !fb.getDoc || !fb.storage || !fb.storageRef || !fb.getDownloadURL) {
         showToast('ARK-tiedostoa ei voitu avata.', 'warning');
         return;
     }
+    const focusName = String(itemName || '').trim();
     arkRestoreBusy = true;
     if (window.arkScanApp && typeof window.arkScanApp.prepareRestore === 'function') {
         window.arkScanApp.prepareRestore(jobNumber);
@@ -5225,11 +5226,15 @@ async function openSavedArkScanner(jobNumber) {
             abortSavedArkOpen('ARK-skanneria ei voitu avata.');
             return;
         }
-        await window.arkScanApp.restoreJob({
+        const restored = await window.arkScanApp.restoreJob({
             jobNumber: String(data.jobNumber || jobNumber).trim(),
             files,
-            products: Array.isArray(data.products) ? data.products : []
+            products: Array.isArray(data.products) ? data.products : [],
+            focusName: focusName
         });
+        if (focusName && restored && restored.focusFound === false) {
+            showToast('Tuotetta ei löytynyt pohjapiirustuksesta.', 'warning');
+        }
     } catch (error) {
         console.error('ARK-tiedoston avaus epäonnistui:', error);
         abortSavedArkOpen('ARK-tiedoston avaus epäonnistui.', 'error');
@@ -13619,6 +13624,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         html += `<li><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showJobDetails('${safeJobAttr}', this)">Tiedot</button></li>`;
         if (isKuormaKoeJob(jobNumber)) {
             html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showMitatJobKuorma('${safeJobAttr}', this)">Yhteiskuorma</button></li>`;
+            html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="event.stopPropagation(); openSavedArkScanner('${safeJobAttr}')">ARK-Tiedosto</button></li>`;
         }
         const shipMenuLabel = jobOwnShipLabel || 'Lähetyspvm';
         html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="openShipDateModal('${safeJobAttr}', '', this)">${escapeHtmlText(shipMenuLabel)}</button></li>`;
@@ -13974,6 +13980,9 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                 if (isKuormaKoeJob(jobNumber)) {
                     html += `<li class="mt-1">`;
                     html += `<button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showMitatItemKuorma('${safeJobAttr}', '${safeItemAttr}')">Kuorma</button>`;
+                    html += `</li>`;
+                    html += `<li class="mt-1">`;
+                    html += `<button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="event.stopPropagation(); openSavedArkScanner('${safeJobAttr}', '${safeItemAttr}')">ARK-Tiedosto</button>`;
                     html += `</li>`;
                 }
                 html += `<li class="mt-1">`;
