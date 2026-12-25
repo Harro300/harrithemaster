@@ -333,7 +333,16 @@
         const title = element('h5', 'mitat-item-title', '- ' + itemName);
         title.title = itemName;
         const noteKey = 'item-' + jobNumber + '-' + itemName;
-        leadRow.append(title, noteButton('item', jobNumber, itemName, !!(notes[noteKey] && String(notes[noteKey]).trim())));
+        const katselu = typeof isKatseluMode === 'function' && isKatseluMode();
+        if (typeof buildMitatItemActionsMenuHtml === 'function') {
+            const actions = document.createElement('div');
+            actions.innerHTML = buildMitatItemActionsMenuHtml(jobNumber, itemName, katselu);
+            if (actions.firstElementChild) leadRow.append(title, actions.firstElementChild);
+            else leadRow.append(title);
+        } else {
+            leadRow.append(title);
+        }
+        leadRow.append(noteButton('item', jobNumber, itemName, !!(notes[noteKey] && String(notes[noteKey]).trim())));
         lead.append(sizer, leadRow);
         const stage = element('div', 'koe-item-stage');
         const showChecks = checkpointOsasto
@@ -460,6 +469,8 @@
         const done = readMap('doneMitat');
         const packed = readMap('packedMitat');
         const checked = readMap('checkedMitat');
+        const checkedKulmalistat = readMap('checkedKulmalistat');
+        const checkedPaneelit = readMap('checkedPaneelit');
         const notes = readMap('mittatNotes');
         const itemBlocks = readMap('itemBlocks');
         const blockList = readMap('jobBlocks')[jobNumber];
@@ -536,6 +547,19 @@
             });
             ordered = onBelt;
         }
+        if (typeof itemMatchesJobViewFilter === 'function') {
+            const matchesView = (name) => itemMatchesJobViewFilter(
+                jobNumber,
+                name,
+                packed,
+                done,
+                checked,
+                checkedKulmalistat,
+                checkedPaneelit
+            );
+            ordered = ordered.filter(matchesView);
+            upcoming = upcoming.filter(matchesView);
+        }
         const useKarry = !!cartKey && typeof getMitatItemKarryGroups === 'function';
         const groups = useKarry
             ? getMitatItemKarryGroups(jobNumber, ordered, readMap('sahaKarryt'))
@@ -546,12 +570,20 @@
         const doneCount = progressNames.filter((name) => done[jobNumber + '-' + name]).length;
 
         const card = element('div', 'mitat-job-section');
+        card.setAttribute('data-job-number', encodeURIComponent(jobNumber));
         const header = element('div', 'mitat-job-header');
         const row = element('div', 'd-flex align-items-center gap-2 flex-wrap');
         const heading = element('div', 'mitat-job-heading');
         const title = element('h4', 'mitat-job-title');
         title.id = 'tkDialogTitle';
-        title.append(element('span', '', 'Työ '), element('span', '', jobNumber));
+        title.append(element('span', '', 'Työ '));
+        if (typeof buildMitatJobNumberMenuHtml === 'function') {
+            const menu = document.createElement('span');
+            menu.innerHTML = buildMitatJobNumberMenuHtml(jobNumber);
+            while (menu.firstChild) title.appendChild(menu.firstChild);
+        } else {
+            title.append(element('span', '', jobNumber));
+        }
         heading.appendChild(title);
         const ship = typeof formatShipDateLabel === 'function' ? formatShipDateLabel(readMap('jobShipDates')[jobNumber]) : '';
         if (ship) heading.appendChild(element('div', 'mitat-job-ship-date', ship));
@@ -905,6 +937,17 @@
         paintDialog();
     }
 
+    function bindDialogDropdowns() {
+        if (!dialogEl || !window.bootstrap || !bootstrap.Dropdown) return;
+        dialogEl.querySelectorAll('[data-bs-toggle="dropdown"]').forEach((btn) => {
+            bootstrap.Dropdown.getOrCreateInstance(btn, {
+                popperConfig: function (defaultConfig) {
+                    return Object.assign({}, defaultConfig, { strategy: 'fixed' });
+                }
+            });
+        });
+    }
+
     function paintDialog() {
         if (!dialogEl || !openJobNumber) return;
         const body = dialogEl.querySelector('.tk-dialog-body');
@@ -921,6 +964,7 @@
             body.replaceChildren(jobCard(openJobNumber, openCart, checkpoint));
         }
         body.scrollTop = top;
+        bindDialogDropdowns();
         const expand = dialogEl.querySelector('.tk-dialog-expand');
         if (expand) {
             expand.textContent = fullscreen ? 'Pienennä' : 'Koko näyttö';

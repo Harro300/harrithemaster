@@ -111,6 +111,23 @@
     height: 22px;
 }
 
+#arkTiedostoModal.arkScan-is-view .arkScan-sivupalsta > form.arkScan-paneeli,
+#arkTiedostoModal.arkScan-is-view #arkScanPending,
+#arkTiedostoModal.arkScan-is-view #arkScanMissing,
+#arkTiedostoModal.arkScan-is-view #arkScanQueue .arkScan-toiminnot,
+#arkTiedostoModal.arkScan-is-view .arkScan-kehys-ala .arkScan-kehys-napit {
+    display: none;
+}
+
+#arkTiedostoModal.arkScan-is-view .arkScan-crop-box,
+#arkTiedostoModal.arkScan-is-view .arkScan-crop-handle {
+    pointer-events: none;
+}
+
+#arkTiedostoModal.arkScan-is-view .arkScan-crop-handle {
+    display: none;
+}
+
 
 
 /* Tausta: tekninen ruudukko, hehku ja kohina */#arkTiedostoModal .arkScan-tausta {

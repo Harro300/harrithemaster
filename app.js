@@ -5197,10 +5197,13 @@ async function openSavedArkScanner(jobNumber, itemName) {
     }
     const focusName = String(itemName || '').trim();
     arkRestoreBusy = true;
+    if (window.Tuotantoketju && typeof Tuotantoketju.close === 'function') {
+        Tuotantoketju.close();
+    }
     if (window.arkScanApp && typeof window.arkScanApp.prepareRestore === 'function') {
         window.arkScanApp.prepareRestore(jobNumber);
     }
-    openArkSkanneri();
+    openArkSkanneri(true);
     try {
         const snap = await fb.getDoc(fb.doc(fb.db, 'arkTiedostot', getTuotantoJobDocId(jobNumber)));
         if (!snap.exists()) {
@@ -5251,10 +5254,15 @@ function abortSavedArkOpen(message, tone) {
     if (message) showToast(message, tone || 'warning');
 }
 
-function openArkSkanneri() {
+function openArkSkanneri(viewOnly) {
     if (!isKuormaShownInProduction()) return;
     const modalEl = document.getElementById('arkTiedostoModal');
     if (!modalEl || !window.bootstrap || !bootstrap.Modal) return;
+    const view = viewOnly === true;
+    modalEl.classList.toggle('arkScan-is-view', view);
+    if (window.arkScanApp && typeof window.arkScanApp.setViewMode === 'function') {
+        window.arkScanApp.setViewMode(view);
+    }
     bindArkSkanneriRefresh();
     bootstrap.Modal.getOrCreateInstance(modalEl).show();
 }
@@ -13515,6 +13523,92 @@ function jobOsastoProgress(jobNumber, itemNames, osasto, maps) {
     return { count: count, total: names.length, label: label };
 }
 
+function readMitatMenuMap(name) {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(name) || '{}');
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (error) {
+        return {};
+    }
+}
+
+function buildMitatJobNumberMenuHtml(jobNumber) {
+    const safeJobAttr = sanitizeForAttribute(jobNumber);
+    const jobOwnShipLabel = formatShipDateLabel(readMitatMenuMap('jobShipDates')[jobNumber]);
+    const jobBlockList = readMitatMenuMap('jobBlocks')[jobNumber];
+    const hasJobBlocks = Array.isArray(jobBlockList) && jobBlockList.length > 0;
+    const isBlockSelectedForJob = isBlockAssignMode && selectedBlockJobNumber === jobNumber;
+    let html = `<div class="dropdown d-inline-block mitat-item-actions">`;
+    html += `<button type="button" class="mitat-job-number-btn" data-bs-toggle="dropdown" data-bs-auto-close="outside" onclick="event.stopPropagation();" aria-haspopup="true" aria-expanded="false" aria-label="Työn ${escapeHtmlText(jobNumber)} toiminnot" title="Työn toiminnot">${escapeHtmlText(jobNumber)}</button>`;
+    html += `<ul class="dropdown-menu p-2 mitat-job-actions-menu" onclick="event.stopPropagation();">`;
+    html += `<li><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showJobDetails('${safeJobAttr}', this)">Tiedot</button></li>`;
+    if (isKuormaKoeJob(jobNumber)) {
+        html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showMitatJobKuorma('${safeJobAttr}', this)">Yhteiskuorma</button></li>`;
+        html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="event.stopPropagation(); openSavedArkScanner('${safeJobAttr}')">ARK-Tiedosto</button></li>`;
+    }
+    const shipMenuLabel = jobOwnShipLabel || 'Lähetyspvm';
+    html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="openShipDateModal('${safeJobAttr}', '', this)">${escapeHtmlText(shipMenuLabel)}</button></li>`;
+    const viewFilter = getMitatJobViewFilter(jobNumber);
+    const showAllView = !viewFilter.unmarked && !viewFilter.lasilistat && !viewFilter.done && !viewFilter.packed;
+    html += `<li class="mt-1">`;
+    html += `<button class="btn btn-sm btn-outline-secondary w-100 mitat-job-view-toggle" type="button" aria-expanded="false" onclick="toggleMitatJobViewMenu(event, this)">Näkymä</button>`;
+    html += `<ul class="mitat-job-view-submenu list-unstyled mb-0 mt-1" hidden>`;
+    html += buildMitatJobViewFilterRow(safeJobAttr, 'all', 'Näytä kaikki', showAllView);
+    html += buildMitatJobViewFilterRow(safeJobAttr, 'unmarked', 'Näytä merkkaamattomat', viewFilter.unmarked);
+    html += buildMitatJobViewFilterRow(safeJobAttr, 'lasilistat', 'Näytä sahatut lasilistat', viewFilter.lasilistat);
+    html += buildMitatJobViewFilterRow(safeJobAttr, 'done', 'Näytä tehdyt', viewFilter.done);
+    html += buildMitatJobViewFilterRow(safeJobAttr, 'packed', 'Näytä pakatut', viewFilter.packed);
+    html += `</ul></li>`;
+    html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="renameMitatJob('${safeJobAttr}', this)">Muokkaa työnumeroa</button></li>`;
+    html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="startJobBlocksFlow('${safeJobAttr}')">Jaa tuotteet lohkoihin</button></li>`;
+    if (hasJobBlocks) {
+        const jobBlockBtnClass = isBlockSelectedForJob ? 'btn btn-sm btn-success w-100' : 'btn btn-sm btn-outline-secondary w-100';
+        const jobBlockBtnText = isBlockSelectedForJob ? '✅ Vie lohkoon -tila päällä' : 'Vie lohkoon';
+        html += `<li class="mt-1"><button class="${jobBlockBtnClass}" type="button" onclick="startBlockAssignForJob('${safeJobAttr}')">${jobBlockBtnText}</button></li>`;
+    }
+    html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="openValitseTekijaModal('${safeJobAttr}', this)">Valitse tekijä</button></li>`;
+    html += `</ul>`;
+    html += `</div>`;
+    return html;
+}
+
+function buildMitatItemActionsMenuHtml(jobNumber, itemName, katselu) {
+    if (katselu) return '';
+    const safeJobAttr = sanitizeForAttribute(jobNumber);
+    const safeItemAttr = sanitizeForAttribute(itemName);
+    const isHidden = !!readMitatMenuMap('hiddenMitatItems')[`${jobNumber}-${itemName}`];
+    const hideLabel = isHidden && isShowingHiddenItems ? 'Palauta näkyviin' : 'Piilota';
+    const hideCls = isHidden && isShowingHiddenItems ? 'btn btn-sm btn-outline-success w-100' : 'btn btn-sm btn-outline-danger w-100';
+    let html = `<div class="dropdown mitat-item-actions">`;
+    html += `<button class="btn-item-actions" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" onclick="event.stopPropagation();" title="Toiminnot">⚙️</button>`;
+    html += `<ul class="dropdown-menu p-2" onclick="event.stopPropagation();">`;
+    html += `<li class="d-flex align-items-center gap-2">`;
+    html += `<button class="btn btn-sm btn-primary" onclick="cloneMitatItem('${safeJobAttr}', '${safeItemAttr}', this)">Clone</button>`;
+    html += `<input type="number" class="form-control form-control-sm clone-count-input" value="1" min="1" max="99">`;
+    html += `<span class="small">x</span>`;
+    html += `</li>`;
+    html += `<li class="mt-1">`;
+    html += `<button class="btn btn-sm btn-outline-secondary w-100" onclick="showMitatItemInputs('${safeJobAttr}', '${safeItemAttr}')">Syötteet</button>`;
+    html += `</li>`;
+    if (isKuormaKoeJob(jobNumber)) {
+        html += `<li class="mt-1">`;
+        html += `<button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showMitatItemKuorma('${safeJobAttr}', '${safeItemAttr}')">Kuorma</button>`;
+        html += `</li>`;
+        html += `<li class="mt-1">`;
+        html += `<button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="event.stopPropagation(); openSavedArkScanner('${safeJobAttr}', '${safeItemAttr}')">ARK-Tiedosto</button>`;
+        html += `</li>`;
+    }
+    html += `<li class="mt-1">`;
+    html += `<button class="btn btn-sm btn-outline-warning w-100" onclick="renameMitatItem('${safeJobAttr}', '${safeItemAttr}', this)">Muokkaa nimeä</button>`;
+    html += `</li>`;
+    html += `<li class="mt-1">`;
+    html += `<button class="${hideCls}" type="button" onclick="hideMitatItem('${safeJobAttr}', '${safeItemAttr}')">${hideLabel}</button>`;
+    html += `</li>`;
+    html += `</ul>`;
+    html += `</div>`;
+    return html;
+}
+
 // Load and display Mitat view
 function buildMitatJobSectionHtml(jobNumber, ctx) {
     const mittatData = ctx.mittatData;
@@ -13618,37 +13712,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         ].filter(Boolean).join(' ');
         html += `<h4 class="${jobTitleClass}">`;
         html += `<span>Työ </span>`;
-        html += `<div class="dropdown d-inline-block mitat-item-actions">`;
-        html += `<button type="button" class="mitat-job-number-btn" data-bs-toggle="dropdown" data-bs-auto-close="outside" onclick="event.stopPropagation();" aria-haspopup="true" aria-expanded="false" aria-label="Työn ${escapeHtmlText(jobNumber)} toiminnot" title="Työn toiminnot">${escapeHtmlText(jobNumber)}</button>`;
-        html += `<ul class="dropdown-menu p-2 mitat-job-actions-menu" onclick="event.stopPropagation();">`;
-        html += `<li><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showJobDetails('${safeJobAttr}', this)">Tiedot</button></li>`;
-        if (isKuormaKoeJob(jobNumber)) {
-            html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showMitatJobKuorma('${safeJobAttr}', this)">Yhteiskuorma</button></li>`;
-            html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="event.stopPropagation(); openSavedArkScanner('${safeJobAttr}')">ARK-Tiedosto</button></li>`;
-        }
-        const shipMenuLabel = jobOwnShipLabel || 'Lähetyspvm';
-        html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="openShipDateModal('${safeJobAttr}', '', this)">${escapeHtmlText(shipMenuLabel)}</button></li>`;
-        const viewFilter = getMitatJobViewFilter(jobNumber);
-        const showAllView = !viewFilter.unmarked && !viewFilter.lasilistat && !viewFilter.done && !viewFilter.packed;
-        html += `<li class="mt-1">`;
-        html += `<button class="btn btn-sm btn-outline-secondary w-100 mitat-job-view-toggle" type="button" aria-expanded="false" onclick="toggleMitatJobViewMenu(event, this)">Näkymä</button>`;
-        html += `<ul class="mitat-job-view-submenu list-unstyled mb-0 mt-1" hidden>`;
-        html += buildMitatJobViewFilterRow(safeJobAttr, 'all', 'Näytä kaikki', showAllView);
-        html += buildMitatJobViewFilterRow(safeJobAttr, 'unmarked', 'Näytä merkkaamattomat', viewFilter.unmarked);
-        html += buildMitatJobViewFilterRow(safeJobAttr, 'lasilistat', 'Näytä sahatut lasilistat', viewFilter.lasilistat);
-        html += buildMitatJobViewFilterRow(safeJobAttr, 'done', 'Näytä tehdyt', viewFilter.done);
-        html += buildMitatJobViewFilterRow(safeJobAttr, 'packed', 'Näytä pakatut', viewFilter.packed);
-        html += `</ul></li>`;
-        html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="renameMitatJob('${safeJobAttr}', this)">Muokkaa työnumeroa</button></li>`;
-        html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="startJobBlocksFlow('${safeJobAttr}')">Jaa tuotteet lohkoihin</button></li>`;
-        if (hasJobBlocks) {
-            const jobBlockBtnClass = isBlockSelectedForJob ? 'btn btn-sm btn-success w-100' : 'btn btn-sm btn-outline-secondary w-100';
-            const jobBlockBtnText = isBlockSelectedForJob ? '✅ Vie lohkoon -tila päällä' : 'Vie lohkoon';
-            html += `<li class="mt-1"><button class="${jobBlockBtnClass}" type="button" onclick="startBlockAssignForJob('${safeJobAttr}')">${jobBlockBtnText}</button></li>`;
-        }
-        html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="openValitseTekijaModal('${safeJobAttr}', this)">Valitse tekijä</button></li>`;
-        html += `</ul>`;
-        html += `</div>`;
+        html += buildMitatJobNumberMenuHtml(jobNumber);
         html += `</h4>`;
         if (jobOwnShipLabel) {
             html += `<div class="mitat-job-ship-date">${escapeHtmlText(jobOwnShipLabel)}</div>`;
@@ -13963,37 +14027,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
                 html += `<span class="mitat-hitsattu-label">(Hitsattu)</span>`;
             }
             const safeItemAttr = sanitizeForAttribute(itemName);
-            if (!katselu) {
-                html += `<div class="dropdown mitat-item-actions">`;
-                html += `<button class="btn-item-actions" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" onclick="event.stopPropagation();" title="Toiminnot">⚙️</button>`;
-                html += `<ul class="dropdown-menu p-2" onclick="event.stopPropagation();">`;
-                const hideLabel = isHidden && isShowingHiddenItems ? 'Palauta näkyviin' : 'Piilota';
-                const hideCls = isHidden && isShowingHiddenItems ? 'btn btn-sm btn-outline-success w-100' : 'btn btn-sm btn-outline-danger w-100';
-                html += `<li class="d-flex align-items-center gap-2">`;
-                html += `<button class="btn btn-sm btn-primary" onclick="cloneMitatItem('${safeJobAttr}', '${safeItemAttr}', this)">Clone</button>`;
-                html += `<input type="number" class="form-control form-control-sm clone-count-input" value="1" min="1" max="99">`;
-                html += `<span class="small">x</span>`;
-                html += `</li>`;
-                html += `<li class="mt-1">`;
-                html += `<button class="btn btn-sm btn-outline-secondary w-100" onclick="showMitatItemInputs('${safeJobAttr}', '${safeItemAttr}')">Syötteet</button>`;
-                html += `</li>`;
-                if (isKuormaKoeJob(jobNumber)) {
-                    html += `<li class="mt-1">`;
-                    html += `<button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="showMitatItemKuorma('${safeJobAttr}', '${safeItemAttr}')">Kuorma</button>`;
-                    html += `</li>`;
-                    html += `<li class="mt-1">`;
-                    html += `<button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="event.stopPropagation(); openSavedArkScanner('${safeJobAttr}', '${safeItemAttr}')">ARK-Tiedosto</button>`;
-                    html += `</li>`;
-                }
-                html += `<li class="mt-1">`;
-                html += `<button class="btn btn-sm btn-outline-warning w-100" onclick="renameMitatItem('${safeJobAttr}', '${safeItemAttr}', this)">Muokkaa nimeä</button>`;
-                html += `</li>`;
-                html += `<li class="mt-1">`;
-                html += `<button class="${hideCls}" type="button" onclick="hideMitatItem('${safeJobAttr}', '${safeItemAttr}')">${hideLabel}</button>`;
-                html += `</li>`;
-                html += `</ul>`;
-                html += `</div>`;
-            }
+            html += buildMitatItemActionsMenuHtml(jobNumber, itemName, katselu);
             html += `<button class="btn-note ${itemNoteClass}" onclick="event.stopPropagation(); openMittatNote('item', '${jobNumber}', '${itemName}', this)" title="Muistiinpano">📝</button>`;
             if (isKoeItem) {
                 html += `</div></div>`;
@@ -16553,7 +16587,7 @@ function getMitatMaalausReadyGroups(jobNumber, itemNames, hitsattuMap, maalattuM
     });
     const groups = [];
     if (ready.length) groups.push({ name: 'Maalattavissa', tone: 'ready', items: ready });
-    if (blocked.length) groups.push({ name: 'Ei maalattavissa', tone: 'blocked', items: blocked });
+    if (blocked.length) groups.push({ name: 'Tulossa hitsauksesta', tone: 'blocked', items: blocked });
     if (painted.length) groups.push({ name: null, tone: 'plain', items: painted });
     return groups;
 }

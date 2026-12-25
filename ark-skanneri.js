@@ -739,10 +739,28 @@
         updateCropButtons();
     }
 
+    function isViewMode() {
+        var modal = $('arkTiedostoModal');
+        return !!(modal && modal.classList.contains('arkScan-is-view'));
+    }
+
+    function setViewMode(on) {
+        var modal = $('arkTiedostoModal');
+        if (modal) modal.classList.toggle('arkScan-is-view', !!on);
+        var hint = document.querySelector('#arkTiedostoModal .arkScan-preview-hint');
+        if (hint) {
+            hint.textContent = on
+                ? 'Rulla zoomaa · vedä piirustusta siirtääksesi'
+                : 'Rulla zoomaa · vedä piirustusta siirtääksesi · siirrä punaista kehystä tai muuta kokoa kahvoista';
+        }
+        var field = $('arkScanCropText');
+        if (field && on) field.readOnly = true;
+    }
+
     function bindCropPointer(item) {
         var box = item.cropBoxEl;
         box.addEventListener('pointerdown', function (e) {
-            if (activeIndex == null || cropDrag || item.loading || !e.isPrimary || e.button !== 0) return;
+            if (isViewMode() || activeIndex == null || cropDrag || item.loading || !e.isPrimary || e.button !== 0) return;
             var cand = candidates[activeIndex];
             if (!cand || !cand.crop) return;
             e.preventDefault();
@@ -913,7 +931,7 @@
         $('arkScanPreviewTarget').textContent = has ? 'Osuma ' + (activeIndex + 1) + ' / ' + candidates.length + ' · ' + cand.query : 'Esikatselu';
         if (field) {
             var status = loading ? 'Kohdistetaan…' : (!has ? '–' : (!text && !edited ? 'Ei tekstiä' : ''));
-            field.readOnly = !!status || !!loading;
+            field.readOnly = isViewMode() || !!status || !!loading;
             if (status) field.value = status;
             else if (document.activeElement !== field) field.value = text;
         }
@@ -1844,7 +1862,8 @@
         runScan: runScan,
         prepareRestore: prepareRestore,
         finishRestore: finishRestore,
-        restoreJob: restoreSavedJob
+        restoreJob: restoreSavedJob,
+        setViewMode: setViewMode
     };
 
     if (document.readyState === 'loading') {
