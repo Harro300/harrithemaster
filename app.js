@@ -30,6 +30,8 @@ let tuotantoJobCopyDone = false;
 let paketitIndexUnsubscribe = null;
 let kokoonpanijatUnsubscribe = null;
 let kokoonpanijatLoaded = false;
+let ketjuJonotUnsubscribe = null;
+let ketjuJonotLoaded = false;
 let maaliVarastoUnsubscribe = null;
 let maaliVarastoLoaded = false;
 let maaliVarastoApplyingRemote = false;
@@ -2858,6 +2860,36 @@ function setupRealtimeListeners() {
     }
 
     try {
+        ketjuJonotUnsubscribe = onSnapshot(
+            doc(db, 'mitatState', 'ketjuJonot'),
+            (docSnapshot) => {
+                if (!docSnapshot.exists()) {
+                    ketjuJonotLoaded = true;
+                    if (ketjuJonotLocalHasData()) {
+                        void syncKetjuJonotToFirestore();
+                    }
+                    return;
+                }
+                const incoming = normalizeKetjuJonot(docSnapshot.data() || {});
+                const same = ketjuJonotStateKey(incoming) === ketjuJonotStateKey(getKetjuJonot());
+                if (!same) writeKetjuJonot(incoming);
+                ketjuJonotLoaded = true;
+                if (!same) {
+                    const mittatView = document.getElementById('mittatView');
+                    if (mittatView && !mittatView.classList.contains('d-none')) {
+                        loadMittatView();
+                    }
+                }
+            },
+            (error) => {
+                console.error('❌ Ketjujonojen kuunteluvirhe:', error);
+            }
+        );
+    } catch (error) {
+        console.error('❌ Virhe ketjujonojen kuuntelijan luonnissa:', error);
+    }
+
+    try {
         maaliVarastoUnsubscribe = onSnapshot(
             doc(db, 'mitatState', 'maaliVarasto'),
             (docSnapshot) => {
@@ -3072,6 +3104,12 @@ function stopRealtimeListeners() {
         kokoonpanijatUnsubscribe = null;
     }
     kokoonpanijatLoaded = false;
+
+    if (ketjuJonotUnsubscribe) {
+        ketjuJonotUnsubscribe();
+        ketjuJonotUnsubscribe = null;
+    }
+    ketjuJonotLoaded = false;
 
     if (maaliVarastoUnsubscribe) {
         maaliVarastoUnsubscribe();
@@ -3649,6 +3687,7 @@ async function logout() {
     paketitIndexJobs = [];
     paketitJobCache.clear();
     kokoonpanijatLoaded = false;
+    ketjuJonotLoaded = false;
     maaliVarastoLoaded = false;
     lasilistaVarastoLoaded = false;
     lapivientiLoaded = false;
@@ -12135,6 +12174,7 @@ function remapJobTekijat(fromJob, toJob) {
         saveJobTekijatAll(all);
     }
     remapGreenJobs(fromJob, toJob);
+    remapKetjuJonotJob(fromJob, toJob);
 }
 
 function deleteJobTekijat(jobNumber) {
@@ -12518,6 +12558,100 @@ async function syncKokoonpanijatToFirestore() {
     }
 }
 
+function normalizeKetjuJonotList(value) {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set();
+    const list = [];
+    value.forEach((entry) => {
+        const key = String(entry || '').trim();
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        list.push(key);
+    });
+    return list;
+}
+
+function normalizeKetjuJonot(data) {
+    return {
+        saha: normalizeKetjuJonotList(data && data.saha),
+        hitsaus: normalizeKetjuJonotList(data && data.hitsaus),
+        maalaus: normalizeKetjuJonotList(data && data.maalaus),
+        listotus: normalizeKetjuJonotList(data && data.listotus)
+    };
+}
+
+function getKetjuJonot() {
+    try {
+        return normalizeKetjuJonot(JSON.parse(localStorage.getItem('ketjuJonot') || '{}'));
+    } catch (error) {
+        return { saha: [], hitsaus: [], maalaus: [], listotus: [] };
+    }
+}
+
+function writeKetjuJonot(order) {
+    const normalized = normalizeKetjuJonot(order);
+    localStorage.setItem('ketjuJonot', JSON.stringify(normalized));
+    return normalized;
+}
+
+function ketjuJonotStateKey(order) {
+    return JSON.stringify(normalizeKetjuJonot(order));
+}
+
+function ketjuJonotLocalHasData() {
+    const order = getKetjuJonot();
+    return order.saha.length > 0 || order.hitsaus.length > 0 || order.maalaus.length > 0 || order.listotus.length > 0;
+}
+
+function saveKetjuJonot(order) {
+    writeKetjuJonot(order);
+    void syncKetjuJonotToFirestore();
+}
+
+function remapKetjuJonotJob(fromJob, toJob) {
+    const from = String(fromJob || '');
+    const to = String(toJob || '');
+    if (!from || !to || from === to) return;
+    const order = getKetjuJonot();
+    let changed = false;
+    order.saha = order.saha.map((jobNumber) => {
+        if (jobNumber !== from) return jobNumber;
+        changed = true;
+        return to;
+    });
+    order.hitsaus = order.hitsaus.map((key) => {
+        const split = key.indexOf('|');
+        const jobNumber = split >= 0 ? key.slice(0, split) : key;
+        if (jobNumber !== from) return key;
+        changed = true;
+        return split >= 0 ? to + key.slice(split) : to;
+    });
+    ['maalaus', 'listotus'].forEach((stage) => {
+        order[stage] = order[stage].map((jobNumber) => {
+            if (jobNumber !== from) return jobNumber;
+            changed = true;
+            return to;
+        });
+    });
+    if (!changed) return;
+    saveKetjuJonot(order);
+}
+
+async function syncKetjuJonotToFirestore() {
+    if (!window.firebase || !window.firebase.db || !currentUser || !ketjuJonotLoaded) {
+        return;
+    }
+    try {
+        const { db, doc, setDoc, serverTimestamp } = window.firebase;
+        const payload = getKetjuJonot();
+        payload.updatedBy = currentUser.email;
+        payload.updatedAt = serverTimestamp();
+        await setDoc(doc(db, 'mitatState', 'ketjuJonot'), payload);
+    } catch (error) {
+        console.error('❌ Ketjujonojen synkka epäonnistui:', error);
+    }
+}
+
 function refreshKokoonpanijatOpenModals() {
     const modalEl = document.getElementById('kokoonpanijatModal');
     if (modalEl && modalEl.classList.contains('show')) renderKokoonpanijatModalList();
@@ -12650,7 +12784,7 @@ function beginHitsausKarryPick(userId, jobNumber) {
         return;
     }
     pendingKarryPick = { userId: String(userId), jobNumber: String(jobNumber) };
-    showToast('Valitse kärry tuotelistasta.', 'info');
+    showToast('Valitse kärry listasta.', 'info');
 }
 
 function assignHitsausCartToWelder(userId, jobNumber, cart) {
@@ -13208,22 +13342,24 @@ function getHitsausTekijatForJob(jobNumber) {
     return users.filter((user) => ids.has(user.id));
 }
 
-function getVisibleTekijatForJob(jobNumber) {
+function getVisibleTekijatForJob(jobNumber, cart) {
+    if (selectedKokoonpanijaOsasto() === 'hitsaus') {
+        const holder = hitsausKarryHolder(jobNumber, cart);
+        if (!holder || !holder.id) return [];
+        const worker = getHitsausWorkers().find((user) => user.id === holder.id);
+        return worker ? [worker] : [{ id: holder.id, name: holder.name || '' }];
+    }
     const users = currentRosterPeople();
     const ids = new Set(getJobTekijaIds(jobNumber));
-    const visible = users.filter((user) => ids.has(user.id));
-    if (selectedKokoonpanijaOsasto() === 'hitsaus') {
-        return visible.filter((user) => isTekijaGreenOnJob(user.id, jobNumber));
-    }
-    return visible;
+    return users.filter((user) => ids.has(user.id));
 }
 
 function getTekijaNamesForJob(jobNumber) {
     return getTekijatForJob(jobNumber).map((user) => user.name);
 }
 
-function buildTekijaBadgesHtml(jobNumber) {
-    const tekijat = getVisibleTekijatForJob(jobNumber);
+function buildTekijaBadgesHtml(jobNumber, cart) {
+    const tekijat = getVisibleTekijatForJob(jobNumber, cart);
     if (tekijat.length === 0) return '';
     const safeJob = sanitizeForAttribute(jobNumber);
     let html = '<span class="kokoonpanija-badges">';
@@ -13236,8 +13372,8 @@ function buildTekijaBadgesHtml(jobNumber) {
     return html;
 }
 
-function appendTekijaBadgesToSidebar(parent, jobNumber) {
-    const tekijat = getVisibleTekijatForJob(jobNumber);
+function appendTekijaBadgesToSidebar(parent, jobNumber, cart) {
+    const tekijat = getVisibleTekijatForJob(jobNumber, cart);
     if (tekijat.length === 0) return;
     const wrap = document.createElement('span');
     wrap.className = 'kokoonpanija-badges kokoonpanija-badges--sidebar';
@@ -13532,7 +13668,7 @@ function readMitatMenuMap(name) {
     }
 }
 
-function buildMitatJobNumberMenuHtml(jobNumber) {
+function buildMitatJobNumberMenuHtml(jobNumber, options) {
     const safeJobAttr = sanitizeForAttribute(jobNumber);
     const jobOwnShipLabel = formatShipDateLabel(readMitatMenuMap('jobShipDates')[jobNumber]);
     const jobBlockList = readMitatMenuMap('jobBlocks')[jobNumber];
@@ -13566,7 +13702,9 @@ function buildMitatJobNumberMenuHtml(jobNumber) {
         const jobBlockBtnText = isBlockSelectedForJob ? '✅ Vie lohkoon -tila päällä' : 'Vie lohkoon';
         html += `<li class="mt-1"><button class="${jobBlockBtnClass}" type="button" onclick="startBlockAssignForJob('${safeJobAttr}')">${jobBlockBtnText}</button></li>`;
     }
-    html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="openValitseTekijaModal('${safeJobAttr}', this)">Valitse tekijä</button></li>`;
+    if (!(options && options.hideTekija)) {
+        html += `<li class="mt-1"><button class="btn btn-sm btn-outline-secondary w-100" type="button" onclick="openValitseTekijaModal('${safeJobAttr}', this)">Valitse tekijä</button></li>`;
+    }
     html += `</ul>`;
     html += `</div>`;
     return html;
@@ -13635,7 +13773,11 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
     const ignorePackedSkip = !!ctx.ignorePackedSkip;
     const ignoreTekijaSkip = !!ctx.ignoreTekijaSkip;
     let html = '';
-        const jobId = `job-${jobNumber.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const karryOnlyPreview = String(ctx.karryCart || '').trim();
+        const hitsausRowSuffix = osasto === 'hitsaus'
+            ? (karryOnlyPreview ? '-k-' + karryOnlyPreview.replace(/[^a-zA-Z0-9]/g, '_') : '-ei')
+            : '';
+        const jobId = `job-${jobNumber.replace(/[^a-zA-Z0-9]/g, '_')}${hitsausRowSuffix}`;
         
         // Check if job has notes
         const mittatNotes = JSON.parse(localStorage.getItem('mittatNotes') || '{}');
@@ -13656,19 +13798,28 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             itemMatchesJobViewFilter(jobNumber, itemName, packedMitat, doneMitat, checkedMitat, checkedKulmalistat, checkedPaneelit)
         );
         const liveSortedNames = sortMitatItemsByProductionState(jobNumber, visibleItemNames, packedMitat, doneMitat, checkedMitat);
-        liveSortedByJob.set(String(jobNumber), liveSortedNames);
+        liveSortedByJob.set(String(jobNumber) + '\t' + String(ctx.karryCart || '').trim(), liveSortedNames);
+        const rowCart = String(ctx.karryCart || '').trim();
         const orderedNames = mitatFrozenItemOrder
             && String(mitatFrozenItemOrder.jobNumber) === String(jobNumber)
+            && String(mitatFrozenItemOrder.cart || '') === rowCart
             && String(selectedMitatJobNumber) === String(jobNumber)
+            && String(selectedMitatCart || '') === rowCart
             ? applyFrozenMitatItemOrder(visibleItemNames, mitatFrozenItemOrder.names, liveSortedNames)
             : liveSortedNames;
         visibleItemNames.splice(0, visibleItemNames.length, ...orderedNames);
-        const karryOnly = String(ctx.karryCart || '').trim();
+        const karryOnly = rowCart;
         if (karryOnly) {
             const onCart = visibleItemNames.filter((itemName) =>
                 String(sahaKarrytAll[`${jobNumber}-${itemName}`] || '').trim() === karryOnly
             );
             visibleItemNames.splice(0, visibleItemNames.length, ...onCart);
+        } else if (ctx.hitsausUncarted) {
+            const loose = visibleItemNames.filter((itemName) =>
+                !String(sahaKarrytAll[`${jobNumber}-${itemName}`] || '').trim()
+            );
+            if (!loose.length) return '';
+            visibleItemNames.splice(0, visibleItemNames.length, ...loose);
         }
         if (ketjuQueueFilter && ketjuQueueFilter.onlyDone && !ketjuQueueFilter.showAll) {
             const doneOnly = visibleItemNames.filter((itemName) => {
@@ -13678,7 +13829,8 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             if (!doneOnly.length) return '';
             visibleItemNames.splice(0, visibleItemNames.length, ...doneOnly);
         }
-        const progress = jobOsastoProgress(jobNumber, itemNames, osasto, {
+        const progressNames = (karryOnly || ctx.hitsausUncarted) ? visibleItemNames : itemNames;
+        const progress = jobOsastoProgress(jobNumber, progressNames, osasto, {
             sahattu: checkedSahattuAll,
             hitsattu: checkedHitsattuAll,
             maalattu: osasto === 'maalaamo' ? readJsonMap('checkedMaalattu') : null,
@@ -13700,7 +13852,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         const hasJobBlocks = jobBlockList.length > 0;
         const isBlockSelectedForJob = isBlockAssignMode && selectedBlockJobNumber === jobNumber;
 
-        html += `<div class="mitat-job-section" data-job-number="${encodeURIComponent(jobNumber)}">`;
+        html += `<div class="mitat-job-section" data-job-number="${encodeURIComponent(jobNumber)}" data-cart="${encodeURIComponent(karryOnly)}">`;
         html += `<div class="mitat-job-sticky">`;
         html += `<div class="mitat-job-header" onclick="toggleJobDetails('${jobId}')" role="button" tabindex="0" aria-expanded="false" aria-controls="${jobId}" aria-label="Avaa/sulje työ ${jobNumber}">`;
         html += `<div class="d-flex align-items-center gap-2 flex-wrap">`;
@@ -13708,17 +13860,22 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         const jobTitleClass = [
             'mitat-job-title',
             isShowingHiddenItems && jobHasHiddenItems ? 'mitat-job-title-blink' : '',
-            jobShowsGreenOnOsasto(jobNumber, osasto) ? 'mitat-job-title--green' : ''
+            (osasto === 'hitsaus' && karryOnly && window.Tuotantoketju && typeof Tuotantoketju.cartOnHitsausLane === 'function'
+                ? Tuotantoketju.cartOnHitsausLane(jobNumber, karryOnly)
+                : (jobShowsGreenOnOsasto(jobNumber, osasto) || (osasto === 'hitsaus' && !karryOnly && !ctx.hitsausUncarted && window.Tuotantoketju && typeof Tuotantoketju.jobOnHitsausLane === 'function' && Tuotantoketju.jobOnHitsausLane(jobNumber)))) ? 'mitat-job-title--green' : ''
         ].filter(Boolean).join(' ');
         html += `<h4 class="${jobTitleClass}">`;
         html += `<span>Työ </span>`;
-        html += buildMitatJobNumberMenuHtml(jobNumber);
+        html += buildMitatJobNumberMenuHtml(jobNumber, ctx.hideTekijaMenu ? { hideTekija: true } : null);
+        if (osasto === 'hitsaus' && karryOnly) {
+            html += `<span> / Kärry ${escapeHtmlText(karryOnly)}</span>`;
+        }
         html += `</h4>`;
         if (jobOwnShipLabel) {
             html += `<div class="mitat-job-ship-date">${escapeHtmlText(jobOwnShipLabel)}</div>`;
         }
         html += `</div>`;
-        html += buildTekijaBadgesHtml(jobNumber);
+        html += buildTekijaBadgesHtml(jobNumber, karryOnly);
         html += `<button class="btn-note ${jobNoteClass}" onclick="event.stopPropagation(); openMittatNote('job', '${jobNumber}', '', this)" title="Muistiinpano">📝</button>`;
         const progressCircumference = 2 * Math.PI * 15.5;
         const progressPercent = totalCount > 0 ? doneCount / totalCount : 0;
@@ -13850,12 +14007,15 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
         }
 
         const showMaalausReady = osasto === 'maalaamo' && isKuormaKoeJob(jobNumber);
-        const showKarryGroups = osasto === 'saha' || osasto === 'hitsaus' || osasto === 'sahauslista';
+        const hitsausCartView = osasto === 'hitsaus' && (!!karryOnly || !!ctx.hitsausUncarted);
+        const showKarryGroups = osasto === 'saha' || osasto === 'sahauslista' || (osasto === 'hitsaus' && !hitsausCartView);
         const itemGroups = showMaalausReady
             ? getMitatMaalausReadyGroups(jobNumber, visibleItemNames, checkedHitsattuAll, readJsonMap('checkedMaalattu'))
             : (showKarryGroups
                 ? getMitatItemKarryGroups(jobNumber, visibleItemNames, sahaKarrytAll)
-                : getMitatItemBlockGroups(jobNumber, visibleItemNames, jobBlockList, itemBlocksAll));
+                : (hitsausCartView
+                    ? [{ name: null, items: visibleItemNames.slice() }]
+                    : getMitatItemBlockGroups(jobNumber, visibleItemNames, jobBlockList, itemBlocksAll)));
         const visibleGroups = ketjuQueueFilter && ketjuQueueFilter.onlyDone && !ketjuQueueFilter.showAll
             ? itemGroups.filter((group) => (group.items || []).length > 0)
             : itemGroups;
@@ -13865,7 +14025,7 @@ function buildMitatJobSectionHtml(jobNumber, ctx) {
             ? pendingKarryPick
             : null;
         const freePickCarts = karryPick ? new Set(freeHitsausCarts(jobNumber, karryPick.userId)) : null;
-        if (karryPick) {
+        if (karryPick && !hitsausCartView) {
             html += `<p class="mitat-karry-pick-note">Valitse kärry</p>`;
         }
         visibleGroups.forEach((group) => {
@@ -14420,7 +14580,20 @@ function loadMittatView() {
         return Number.isFinite(latestTimestamp) ? latestTimestamp : fallbackTimestamp;
     };
 
+    const chainStage = osasto === 'maalaamo' ? 'maalaus' : osasto;
+    const chainJobOrder = (osasto === 'saha' || osasto === 'hitsaus' || osasto === 'maalaamo' || osasto === 'listotus')
+        && window.Tuotantoketju
+        && typeof Tuotantoketju.queueJobOrder === 'function'
+        ? Tuotantoketju.queueJobOrder(chainStage)
+        : [];
+    const chainJobRank = new Map(chainJobOrder.map((jobNumber, index) => [String(jobNumber), index]));
+
     const jobNumbers = visibleSourceJobs.sort((a, b) => {
+        if (chainJobRank.size) {
+            const aRank = chainJobRank.has(String(a)) ? chainJobRank.get(String(a)) : Number.POSITIVE_INFINITY;
+            const bRank = chainJobRank.has(String(b)) ? chainJobRank.get(String(b)) : Number.POSITIVE_INFINITY;
+            if (aRank !== bRank) return aRank - bRank;
+        }
         const aShip = getJobEffectiveShipDate(a, jobShipDatesAll, jobBlocksAll);
         const bShip = getJobEffectiveShipDate(b, jobShipDatesAll, jobBlocksAll);
         if (aShip !== bShip) {
@@ -14442,8 +14615,47 @@ function loadMittatView() {
     });
     
     const liveSortedByJob = new Map();
-    jobNumbers.forEach(jobNumber => {
-        html += buildMitatJobSectionHtml(jobNumber, {
+    const listRows = [];
+    if (osasto === 'hitsaus') {
+        const visibleJobSet = new Set(jobNumbers.map(String));
+        const cartRows = window.Tuotantoketju && typeof Tuotantoketju.queueCartOrder === 'function'
+            ? Tuotantoketju.queueCartOrder()
+            : [];
+        cartRows.forEach((row) => {
+            if (!visibleJobSet.has(String(row.jobNumber))) return;
+            listRows.push({
+                jobNumber: String(row.jobNumber),
+                cart: String(row.cart || ''),
+                onLane: !!row.onLane,
+                uncarted: false
+            });
+        });
+        const queueOnly = !!(ketjuQueueFilter && !ketjuQueueFilter.showAll);
+        if (!queueOnly) {
+            jobNumbers.forEach((jobNumber) => {
+                const items = mittatData[jobNumber];
+                if (!items || typeof items !== 'object') return;
+                const hasLoose = Object.keys(items).some((itemName) => {
+                    const key = `${jobNumber}-${itemName}`;
+                    if (!isShowingHiddenItems && hiddenMitatItems[key]) return false;
+                    return !String(readJsonMap('sahaKarryt')[key] || '').trim();
+                });
+                if (!hasLoose) return;
+                listRows.push({
+                    jobNumber: String(jobNumber),
+                    cart: '',
+                    onLane: false,
+                    uncarted: true
+                });
+            });
+        }
+    } else {
+        jobNumbers.forEach((jobNumber) => {
+            listRows.push({ jobNumber: String(jobNumber), cart: '', onLane: false, uncarted: false });
+        });
+    }
+    listRows.forEach((row) => {
+        html += buildMitatJobSectionHtml(row.jobNumber, {
             mittatData: mittatData,
             checkedMitat: checkedMitat,
             checkedKulmalistat: checkedKulmalistat,
@@ -14458,7 +14670,10 @@ function loadMittatView() {
             hitsausOsastoView: hitsausOsastoView,
             checkedHitsattuAll: checkedHitsattuAll,
             katselu: katselu,
-            liveSortedByJob: liveSortedByJob
+            liveSortedByJob: liveSortedByJob,
+            karryCart: row.cart,
+            hitsausUncarted: !!row.uncarted,
+            hideTekijaMenu: osasto === 'hitsaus'
         });
     });
     
@@ -14493,9 +14708,12 @@ function loadMittatView() {
     }
     setupMitatSplitLayout();
     const openJobNumber = selectedMitatJobNumber == null ? '' : String(selectedMitatJobNumber);
-    if (openJobNumber && (!mitatFrozenItemOrder || String(mitatFrozenItemOrder.jobNumber) !== openJobNumber)) {
-        const names = liveSortedByJob.get(openJobNumber);
-        if (names) mitatFrozenItemOrder = { jobNumber: openJobNumber, names: names.slice() };
+    const openCart = String(selectedMitatCart || '');
+    if (openJobNumber && (!mitatFrozenItemOrder
+        || String(mitatFrozenItemOrder.jobNumber) !== openJobNumber
+        || String(mitatFrozenItemOrder.cart || '') !== openCart)) {
+        const names = liveSortedByJob.get(openJobNumber + '\t' + openCart);
+        if (names) mitatFrozenItemOrder = { jobNumber: openJobNumber, cart: openCart, names: names.slice() };
     }
     applyPendingJobDeepLink();
 }
@@ -14617,6 +14835,19 @@ function readMitatSectionJobNumber(section) {
     }
 }
 
+function readMitatSectionCart(section) {
+    if (!section) return '';
+    try {
+        return decodeURIComponent(section.dataset.cart || '');
+    } catch (error) {
+        return section.dataset.cart || '';
+    }
+}
+
+function mitatListRowKey(jobNumber, cart) {
+    return String(jobNumber || '') + '\t' + String(cart || '');
+}
+
 function captureMitatPanelAnchor(panel) {
     const section = panel.querySelector('.mitat-job-section');
     if (!section) return null;
@@ -14637,6 +14868,7 @@ function captureMitatPanelAnchor(panel) {
     }
     return {
         jobNumber: readMitatSectionJobNumber(section),
+        cart: readMitatSectionCart(section),
         scrollTop: panel.scrollTop,
         itemId,
         offset
@@ -14648,6 +14880,8 @@ function restoreMitatPanelAnchor(panel, anchor) {
     const section = panel.querySelector('.mitat-job-section');
     const shownJob = readMitatSectionJobNumber(section);
     if (!shownJob || shownJob !== anchor.jobNumber || shownJob !== String(selectedMitatJobNumber ?? '')) return;
+    if (String(anchor.cart || '') !== String(selectedMitatCart || '')) return;
+    if (String(readMitatSectionCart(section)) !== String(selectedMitatCart || '')) return;
 
     const item = anchor.itemId ? document.getElementById(anchor.itemId) : null;
     const row = item ? item.closest('.mitat-item-section') : null;
@@ -14673,22 +14907,31 @@ function setupMitatSplitLayout() {
     const jobSections = Array.from(container.querySelectorAll('.mitat-job-section'));
     if (jobSections.length === 0) return;
 
-    const visibleJobNumbers = jobSections.map((section) => decodeURIComponent(section.dataset.jobNumber));
-    if (!visibleJobNumbers.includes(selectedMitatJobNumber)) {
-        selectedMitatJobNumber = visibleJobNumbers[visibleJobNumbers.length - 1];
+    const visibleRows = jobSections.map((section) => ({
+        jobNumber: readMitatSectionJobNumber(section),
+        cart: readMitatSectionCart(section)
+    }));
+    const selectedKey = mitatListRowKey(selectedMitatJobNumber, selectedMitatCart);
+    if (!visibleRows.some((row) => mitatListRowKey(row.jobNumber, row.cart) === selectedKey)) {
+        const sameJob = visibleRows.find((row) => row.jobNumber === String(selectedMitatJobNumber || ''));
+        const fallback = sameJob || visibleRows[visibleRows.length - 1];
+        selectedMitatJobNumber = fallback ? fallback.jobNumber : null;
+        selectedMitatCart = fallback ? fallback.cart : '';
     }
 
     sidebar.innerHTML = '';
     panel.innerHTML = '';
 
     jobSections.forEach((section) => {
-        const jobNumber = decodeURIComponent(section.dataset.jobNumber);
-        const isSelected = jobNumber === selectedMitatJobNumber;
+        const jobNumber = readMitatSectionJobNumber(section);
+        const cart = readMitatSectionCart(section);
+        const isSelected = jobNumber === String(selectedMitatJobNumber || '') && cart === String(selectedMitatCart || '');
+        const rowLabel = cart ? `Työ ${jobNumber} / Kärry ${cart}` : `Työ ${jobNumber}`;
         const button = document.createElement('button');
         button.type = 'button';
         button.className = `mitat-sidebar-item${isSelected ? ' mitat-sidebar-item--selected' : ''}`;
         button.setAttribute('aria-current', isSelected ? 'true' : 'false');
-        button.setAttribute('aria-label', `Avaa työ ${jobNumber}`);
+        button.setAttribute('aria-label', `Avaa ${rowLabel}`);
 
         const progress = section.querySelector('.mitat-job-progress');
         if (progress) {
@@ -14701,7 +14944,7 @@ function setupMitatSplitLayout() {
         textWrap.className = 'mitat-sidebar-text';
         const title = document.createElement('span');
         title.className = 'mitat-sidebar-title';
-        title.textContent = `Työ ${jobNumber}`;
+        title.textContent = rowLabel;
         if (section.querySelector('.mitat-job-title-blink')) {
             title.classList.add('mitat-job-title-blink');
         }
@@ -14711,7 +14954,7 @@ function setupMitatSplitLayout() {
         textWrap.appendChild(title);
         const shipDateEl = section.querySelector('.mitat-job-ship-date');
         if (shipDateEl) textWrap.appendChild(shipDateEl.cloneNode(true));
-        appendTekijaBadgesToSidebar(textWrap, jobNumber);
+        appendTekijaBadgesToSidebar(textWrap, jobNumber, cart);
         button.appendChild(textWrap);
 
         const chevron = document.createElement('span');
@@ -14720,7 +14963,7 @@ function setupMitatSplitLayout() {
         chevron.textContent = '›';
         button.appendChild(chevron);
 
-        button.addEventListener('click', () => selectMitatJob(jobNumber));
+        button.addEventListener('click', () => selectMitatJob(jobNumber, cart));
         sidebar.appendChild(button);
 
         if (!isSelected) {
@@ -14746,9 +14989,20 @@ function setupMitatSplitLayout() {
     restoreMitatPanelAnchor(panel, panelAnchor);
 }
 
-function selectMitatJob(jobNumber) {
-    if (selectedMitatJobNumber === jobNumber) return;
+function selectMitatJob(jobNumber, cart) {
+    const nextCart = cart == null ? '' : String(cart);
+    if (pendingKarryPick
+        && String(pendingKarryPick.jobNumber) === String(jobNumber)
+        && nextCart
+        && freeHitsausCarts(jobNumber, pendingKarryPick.userId).includes(nextCart)) {
+        chooseHitsausKarry(pendingKarryPick.userId, jobNumber, nextCart);
+        selectedMitatJobNumber = jobNumber;
+        selectedMitatCart = nextCart;
+        return;
+    }
+    if (selectedMitatJobNumber === jobNumber && String(selectedMitatCart || '') === nextCart) return;
     selectedMitatJobNumber = jobNumber;
+    selectedMitatCart = nextCart;
     loadMittatView();
 }
 
@@ -15707,6 +15961,7 @@ let isShowingHiddenItems = false;
 let mitatSearchQuery = '';
 let mitatSearchWasActive = false;
 let selectedMitatJobNumber = null;
+let selectedMitatCart = '';
 let mitatJobViewFilters = {};
 let pendingMitatViewMenuJob = null;
 let selectedKokoonpanijaId = null;
@@ -19646,15 +19901,29 @@ function togglePaneelitCheck(checkKey, checkboxElement) {
 }
 
 function updateJobDoneCounter(jobNumber) {
-    const jobId = `job-${jobNumber.replace(/[^a-zA-Z0-9]/g, '_')}`;
+    const section = document.querySelector('#mitatJobPanel .mitat-job-section');
+    const sectionCart = section && readMitatSectionJobNumber(section) === String(jobNumber)
+        ? readMitatSectionCart(section)
+        : '';
+    const osasto = selectedKokoonpanijaOsasto();
+    const hitsausRow = osasto === 'hitsaus' && section && readMitatSectionJobNumber(section) === String(jobNumber);
+    const jobId = hitsausRow
+        ? `job-${jobNumber.replace(/[^a-zA-Z0-9]/g, '_')}${sectionCart ? '-k-' + sectionCart.replace(/[^a-zA-Z0-9]/g, '_') : '-ei'}`
+        : `job-${jobNumber.replace(/[^a-zA-Z0-9]/g, '_')}`;
     const wrapperElement = document.getElementById(`${jobId}-done-counter`);
     const fillElement = document.getElementById(`${jobId}-progress-fill`);
     const textElement = document.getElementById(`${jobId}-progress-text`);
     if (!wrapperElement || !fillElement || !textElement) return;
 
     const mittatData = JSON.parse(localStorage.getItem('mittatData') || '{}');
-    const itemNames = Object.keys(mittatData[jobNumber] || {});
-    const progress = jobOsastoProgress(jobNumber, itemNames, selectedKokoonpanijaOsasto(), {
+    const karryt = readJsonMap('sahaKarryt');
+    let itemNames = Object.keys(mittatData[jobNumber] || {});
+    if (hitsausRow && sectionCart) {
+        itemNames = itemNames.filter((itemName) => String(karryt[`${jobNumber}-${itemName}`] || '').trim() === sectionCart);
+    } else if (hitsausRow) {
+        itemNames = itemNames.filter((itemName) => !String(karryt[`${jobNumber}-${itemName}`] || '').trim());
+    }
+    const progress = jobOsastoProgress(jobNumber, itemNames, osasto, {
         sahattu: readJsonMap('checkedSahattu'),
         hitsattu: readJsonMap('checkedHitsattu'),
         maalattu: readJsonMap('checkedMaalattu'),

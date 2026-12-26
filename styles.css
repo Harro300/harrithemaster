@@ -6286,6 +6286,7 @@ button.kk-move-day {
 }
 
 .tk-queue-list {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -6672,6 +6673,29 @@ button.kk-move-day {
 .tk-chip.is-dragging,
 .tk-pill.is-dragging {
     opacity: 0.45;
+}
+
+.tk-chip.is-drag-source {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.tk-chip-gap {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    min-height: 42px;
+    border: 1.5px dashed #2f8f4e;
+    border-radius: 999px;
+    background: rgba(47, 143, 78, 0.08);
+    pointer-events: none;
 }
 
 .tk-queue--drop {

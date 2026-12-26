@@ -64,7 +64,7 @@ service cloud.firestore {
     }
 
     // Mitat state - henkilöstö lukee, luo ja päivittää, vain admin poistaa.
-    // Dokumentit: inputs, paketitIndex, kokoonpanijat, maaliVarasto, lasilistaVarasto, lapivienti,
+    // Dokumentit: inputs, paketitIndex, kokoonpanijat, ketjuJonot, maaliVarasto, lasilistaVarasto, lapivienti,
     // job_{encodeURIComponent(työnumero)} (status active | packed).
     // global on vanha blob-vara; sovellus ei lue/kirjoita sitä.
     // maaliVarastolla, lasilistaVarastolla ja lapiviennillä ei ole status-kenttää, joten active-kysely ei poimi niitä.

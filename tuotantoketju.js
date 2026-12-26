@@ -75,6 +75,103 @@
             || String(a.cart || '').localeCompare(String(b.cart || ''), 'fi', { numeric: true });
     }
 
+    function queueChipKey(stage, item) {
+        if (stage === 'hitsaus') return String(item.jobNumber) + '|' + String(item.cart || '');
+        return String(item.jobNumber);
+    }
+
+    function readSavedKetjuJonot() {
+        if (typeof getKetjuJonot === 'function') return getKetjuJonot();
+        try {
+            const parsed = JSON.parse(localStorage.getItem('ketjuJonot') || '{}');
+            return {
+                saha: Array.isArray(parsed && parsed.saha) ? parsed.saha.map(String) : [],
+                hitsaus: Array.isArray(parsed && parsed.hitsaus) ? parsed.hitsaus.map(String) : [],
+                maalaus: Array.isArray(parsed && parsed.maalaus) ? parsed.maalaus.map(String) : [],
+                listotus: Array.isArray(parsed && parsed.listotus) ? parsed.listotus.map(String) : []
+            };
+        } catch (error) {
+            return { saha: [], hitsaus: [], maalaus: [], listotus: [] };
+        }
+    }
+
+    function persistKetjuJonot(order) {
+        if (typeof saveKetjuJonot === 'function') {
+            saveKetjuJonot(order);
+            return;
+        }
+        localStorage.setItem('ketjuJonot', JSON.stringify({
+            saha: Array.isArray(order && order.saha) ? order.saha : [],
+            hitsaus: Array.isArray(order && order.hitsaus) ? order.hitsaus : [],
+            maalaus: Array.isArray(order && order.maalaus) ? order.maalaus : [],
+            listotus: Array.isArray(order && order.listotus) ? order.listotus : []
+        }));
+    }
+
+    function applySavedQueueOrder(stage, items) {
+        const saved = readSavedKetjuJonot()[stage] || [];
+        if (!saved.length) return items;
+        const byKey = new Map();
+        items.forEach((item) => byKey.set(queueChipKey(stage, item), item));
+        const ordered = [];
+        saved.forEach((key) => {
+            const item = byKey.get(key);
+            if (!item) return;
+            ordered.push(item);
+            byKey.delete(key);
+        });
+        items.forEach((item) => {
+            const key = queueChipKey(stage, item);
+            if (!byKey.has(key)) return;
+            ordered.push(item);
+            byKey.delete(key);
+        });
+        return ordered;
+    }
+
+    function persistQueueKeys(stage, keys) {
+        const order = readSavedKetjuJonot();
+        order[stage] = keys.slice();
+        persistKetjuJonot(order);
+    }
+
+    function currentQueueKeys(stage) {
+        return (buildModel().queues[stage] || []).map((item) => queueChipKey(stage, item));
+    }
+
+    function moveQueueKey(stage, fromKey, toIndex) {
+        const keys = currentQueueKeys(stage);
+        const fromIndex = keys.indexOf(fromKey);
+        if (fromIndex < 0) {
+            const insertAt = Math.max(0, Math.min(toIndex, keys.length));
+            keys.splice(insertAt, 0, fromKey);
+            persistQueueKeys(stage, keys);
+            return;
+        }
+        keys.splice(fromIndex, 1);
+        let insertAt = Math.max(0, Math.min(toIndex, keys.length + 1));
+        if (fromIndex < toIndex) insertAt -= 1;
+        insertAt = Math.max(0, Math.min(insertAt, keys.length));
+        keys.splice(insertAt, 0, fromKey);
+        persistQueueKeys(stage, keys);
+    }
+
+    function insertHitsausCartAt(jobNumber, cart, toIndex) {
+        const key = String(jobNumber) + '|' + String(cart);
+        const keys = currentQueueKeys('hitsaus').filter((entry) => entry !== key);
+        const insertAt = Math.max(0, Math.min(toIndex, keys.length));
+        keys.splice(insertAt, 0, key);
+        persistQueueKeys('hitsaus', keys);
+    }
+
+    function insertListotusJobAt(jobNumber, toIndex) {
+        const key = String(jobNumber);
+        const keys = currentQueueKeys('listotus').filter((entry) => entry !== key);
+        const insertAt = Math.max(0, Math.min(toIndex, keys.length));
+        keys.splice(insertAt, 0, key);
+        persistQueueKeys('listotus', keys);
+    }
+
     function byName(a, b) {
         return String(a.name || '').localeCompare(String(b.name || ''), 'fi');
     }
@@ -216,6 +313,10 @@
         });
 
         Object.keys(queues).forEach((stage) => queues[stage].sort(compareChips));
+        queues.saha = applySavedQueueOrder('saha', queues.saha);
+        queues.hitsaus = applySavedQueueOrder('hitsaus', queues.hitsaus);
+        queues.maalaus = applySavedQueueOrder('maalaus', queues.maalaus);
+        queues.listotus = applySavedQueueOrder('listotus', queues.listotus);
         return {
             empty: productCount === 0,
             queues: queues,
@@ -241,7 +342,7 @@
         node.appendChild(element('span', 'tk-job', item.jobNumber + cartLabel));
         node.appendChild(element('span', 'tk-count', String(item.count)));
         let suppressClick = false;
-        const canDrag = dragKind === 'listotus' || (dragKind === 'hitsaus' && item.cart);
+        const canDrag = dragKind === 'listotus' || dragKind === 'saha' || dragKind === 'maalaus' || (dragKind === 'hitsaus' && item.cart);
         if (canDrag) {
             node.draggable = true;
             node.addEventListener('dragstart', (event) => {
@@ -254,12 +355,21 @@
                 suppressClick = true;
                 event.dataTransfer.setData('text/plain', String(item.jobNumber));
                 event.dataTransfer.effectAllowed = 'move';
+                chainDrag.gapHeight = Math.round(node.getBoundingClientRect().height);
                 node.classList.add('is-dragging');
+                if (className === 'tk-chip' && (dragKind === 'saha' || dragKind === 'hitsaus' || dragKind === 'maalaus' || dragKind === 'listotus') && !fromUserId) {
+                    setTimeout(() => {
+                        if (chainDrag) node.classList.add('is-drag-source');
+                    }, 0);
+                }
             });
             node.addEventListener('dragend', () => {
                 chainDrag = null;
-                node.classList.remove('is-dragging');
-                document.querySelectorAll('.tk-lane--drop, .tk-queue--drop').forEach((row) => row.classList.remove('tk-lane--drop', 'tk-queue--drop'));
+                node.classList.remove('is-dragging', 'is-drag-source');
+                document.querySelectorAll('.tk-lane--drop, .tk-queue--drop').forEach((row) => {
+                    row.classList.remove('tk-lane--drop', 'tk-queue--drop');
+                });
+                clearQueueDropMarks(document);
                 setTimeout(() => { suppressClick = false; }, 80);
             });
         }
@@ -1038,6 +1148,271 @@
         return node;
     }
 
+    function sahaTransferNames(jobNumber) {
+        const items = readMap('mittatData')[jobNumber];
+        if (!items || typeof items !== 'object') return [];
+        const hidden = readMap('hiddenMitatItems');
+        const sahattu = readMap('checkedSahattu');
+        const hitsattu = readMap('checkedHitsattu');
+        const maalattu = readMap('checkedMaalattu');
+        const done = readMap('doneMitat');
+        const packed = readMap('packedMitat');
+        const karryt = readMap('sahaKarryt');
+        return Object.keys(items).filter((name) => {
+            const key = jobNumber + '-' + name;
+            if (hidden[key]) return false;
+            return stageOf({
+                sahattu: !!sahattu[key],
+                karry: !!String(karryt[key] || '').trim(),
+                hitsattu: !!hitsattu[key],
+                maalattu: !!maalattu[key] && !maalattuHold.has(key),
+                tehty: !!done[key],
+                packed: !!packed[key]
+            }) === 'saha';
+        });
+    }
+
+    function transferSahaJobToHitsaus(jobNumber, dropIndex) {
+        const names = sahaTransferNames(jobNumber);
+        if (!names.length) {
+            if (typeof showToast === 'function') showToast('Työnumerolla ei ole siirrettäviä sahausjonon tuotteita.', 'warning');
+            return false;
+        }
+        const input = window.prompt('Anna kärryn numero:');
+        if (input === null) {
+            if (typeof showToast === 'function') showToast('Kärryyn vienti peruttu.', 'info');
+            return false;
+        }
+        const number = String(input).trim();
+        if (!number) {
+            if (typeof showToast === 'function') showToast('Anna kärryn numero.', 'warning');
+            return false;
+        }
+        const sahattu = readMap('checkedSahattu');
+        const karryt = readMap('sahaKarryt');
+        names.forEach((itemName) => {
+            const checkKey = jobNumber + '-' + itemName;
+            sahattu[checkKey] = true;
+            if (!String(karryt[checkKey] || '').trim()) karryt[checkKey] = number;
+        });
+        localStorage.setItem('checkedSahattu', JSON.stringify(sahattu));
+        localStorage.setItem('sahaKarryt', JSON.stringify(karryt));
+        if (typeof dualWriteMitatState === 'function') dualWriteMitatState(jobNumber);
+        insertHitsausCartAt(jobNumber, number, dropIndex);
+        if (typeof showToast === 'function') showToast('Tuotteet viety kärryyn ' + number + '.', 'success');
+        return true;
+    }
+
+    function maalausTransferNames(jobNumber) {
+        const items = readMap('mittatData')[jobNumber];
+        if (!items || typeof items !== 'object') return [];
+        const hidden = readMap('hiddenMitatItems');
+        const sahattu = readMap('checkedSahattu');
+        const hitsattu = readMap('checkedHitsattu');
+        const maalattu = readMap('checkedMaalattu');
+        const done = readMap('doneMitat');
+        const packed = readMap('packedMitat');
+        const karryt = readMap('sahaKarryt');
+        return Object.keys(items).filter((name) => {
+            const key = jobNumber + '-' + name;
+            if (hidden[key]) return false;
+            return stageOf({
+                sahattu: !!sahattu[key],
+                karry: !!String(karryt[key] || '').trim(),
+                hitsattu: !!hitsattu[key],
+                maalattu: !!maalattu[key] && !maalattuHold.has(key),
+                tehty: !!done[key],
+                packed: !!packed[key]
+            }) === 'maalaus';
+        });
+    }
+
+    function transferMaalausJobToListotus(jobNumber, dropIndex) {
+        const names = maalausTransferNames(jobNumber);
+        if (!names.length) {
+            if (typeof showToast === 'function') showToast('Työnumerolla ei ole siirrettäviä maalausjonon tuotteita.', 'warning');
+            return false;
+        }
+        const maalattu = readMap('checkedMaalattu');
+        names.forEach((itemName) => {
+            maalattu[jobNumber + '-' + itemName] = true;
+        });
+        localStorage.setItem('checkedMaalattu', JSON.stringify(maalattu));
+        if (typeof dualWriteMitatState === 'function') dualWriteMitatState(jobNumber);
+        insertListotusJobAt(jobNumber, dropIndex);
+        if (typeof showToast === 'function') showToast('Tuotteet merkitty maalatuiksi.', 'success');
+        return true;
+    }
+
+    function clearQueueDropMarks(root) {
+        const scope = root || document;
+        scope.querySelectorAll('.tk-queue--drop').forEach((node) => {
+            node.classList.remove('tk-queue--drop');
+        });
+        scope.querySelectorAll('.tk-chip-gap').forEach((node) => node.remove());
+        scope.querySelectorAll('.tk-chip.is-drag-source').forEach((node) => {
+            node.classList.remove('is-drag-source');
+        });
+        scope.querySelectorAll('.tk-queue-empty').forEach((node) => {
+            node.hidden = false;
+        });
+        scope.querySelectorAll('.tk-queue-list').forEach((node) => {
+            delete node.dataset.gapIndex;
+        });
+    }
+
+    function queueGapInsertIndex(list, event) {
+        const chips = Array.from(list.querySelectorAll('.tk-chip:not(.is-drag-source)'));
+        for (let index = 0; index < chips.length; index += 1) {
+            const rect = chips[index].getBoundingClientRect();
+            if (event.clientY < rect.top + rect.height / 2) return index;
+        }
+        return chips.length;
+    }
+
+    function placeQueueGap(list, index, height) {
+        let gap = list.querySelector('.tk-chip-gap');
+        if (!gap) {
+            gap = element('div', 'tk-chip-gap');
+            gap.setAttribute('aria-hidden', 'true');
+        }
+        if (height) gap.style.height = height + 'px';
+        const empty = list.querySelector('.tk-queue-empty');
+        if (empty) empty.hidden = true;
+        const chips = Array.from(list.querySelectorAll('.tk-chip:not(.is-drag-source)'));
+        const before = chips[index] || null;
+        if (before) list.insertBefore(gap, before);
+        else list.appendChild(gap);
+        list.dataset.gapIndex = String(index);
+    }
+
+    function reorderDropIndex(list, visualIndex) {
+        const source = list.querySelector('.tk-chip.is-drag-source');
+        if (!source) return visualIndex;
+        const fromIndex = Array.from(list.querySelectorAll('.tk-chip')).indexOf(source);
+        if (fromIndex < 0) return visualIndex;
+        return visualIndex <= fromIndex ? visualIndex : visualIndex + 1;
+    }
+
+    function queueAcceptsDrag(stage, payload) {
+        if (!payload) return false;
+        if (stage === 'saha') return payload.kind === 'saha';
+        if (stage === 'hitsaus') return payload.kind === 'hitsaus' || payload.kind === 'saha';
+        if (stage === 'maalaus') return payload.kind === 'maalaus';
+        if (stage === 'listotus') return payload.kind === 'listotus' || payload.kind === 'maalaus';
+        return false;
+    }
+
+    function dropIndexFromChip(chip, event, index) {
+        const rect = chip.getBoundingClientRect();
+        return event.clientY < rect.top + rect.height / 2 ? index : index + 1;
+    }
+
+    function handleQueueDrop(stage, payload, dropIndex) {
+        if (!payload) return;
+        if (stage === 'listotus') {
+            if (payload.kind === 'maalaus') {
+                if (transferMaalausJobToListotus(payload.jobNumber, dropIndex)) render();
+                return;
+            }
+            if (payload.kind !== 'listotus') return;
+            if (payload.fromUserId && typeof clearTekijaGreenJob === 'function') {
+                clearTekijaGreenJob(payload.fromUserId);
+            }
+            moveQueueKey('listotus', payload.jobNumber, dropIndex);
+            render();
+            return;
+        }
+        if (stage === 'saha') {
+            if (payload.kind !== 'saha') return;
+            moveQueueKey('saha', payload.jobNumber, dropIndex);
+            render();
+            return;
+        }
+        if (stage === 'maalaus') {
+            if (payload.kind !== 'maalaus') return;
+            moveQueueKey('maalaus', payload.jobNumber, dropIndex);
+            render();
+            return;
+        }
+        if (stage !== 'hitsaus') return;
+        if (payload.kind === 'saha') {
+            if (transferSahaJobToHitsaus(payload.jobNumber, dropIndex)) render();
+            return;
+        }
+        if (payload.kind !== 'hitsaus' || !payload.cart) return;
+        if (payload.fromUserId) {
+            if (typeof clearTekijaGreenJob === 'function') clearTekijaGreenJob(payload.fromUserId);
+            insertHitsausCartAt(payload.jobNumber, payload.cart, dropIndex);
+        } else {
+            moveQueueKey('hitsaus', payload.jobNumber + '|' + payload.cart, dropIndex);
+        }
+        render();
+    }
+
+    function bindQueueDropTarget(section, list, stage, items) {
+        const useGap = stage === 'saha' || stage === 'hitsaus' || stage === 'maalaus' || stage === 'listotus';
+        const updateGap = (event) => {
+            if (!queueAcceptsDrag(stage, chainDrag)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            section.classList.add('tk-queue--drop');
+            if (!useGap) return;
+            const index = queueGapInsertIndex(list, event);
+            if (list.dataset.gapIndex === String(index) && list.querySelector('.tk-chip-gap')) return;
+            placeQueueGap(list, index, chainDrag && chainDrag.gapHeight);
+        };
+        section.addEventListener('dragover', updateGap);
+        if (useGap) {
+            list.addEventListener('dragover', (event) => {
+                updateGap(event);
+                event.stopPropagation();
+            });
+        }
+        section.addEventListener('dragleave', (event) => {
+            if (event.relatedTarget && section.contains(event.relatedTarget)) return;
+            section.classList.remove('tk-queue--drop');
+            if (!useGap) return;
+            list.querySelectorAll('.tk-chip-gap').forEach((node) => node.remove());
+            delete list.dataset.gapIndex;
+            const empty = list.querySelector('.tk-queue-empty');
+            if (empty) empty.hidden = false;
+        });
+        section.addEventListener('drop', (event) => {
+            const payload = chainDrag;
+            if (!queueAcceptsDrag(stage, payload)) return;
+            event.preventDefault();
+            let dropIndex = items.length;
+            if (useGap) {
+                const visual = list.dataset.gapIndex != null
+                    ? Number(list.dataset.gapIndex)
+                    : queueGapInsertIndex(list, event);
+                dropIndex = reorderDropIndex(list, visual);
+            } else {
+                const chip = event.target.closest('.tk-chip');
+                if (chip && list.contains(chip)) {
+                    const chips = Array.from(list.querySelectorAll('.tk-chip'));
+                    const index = chips.indexOf(chip);
+                    if (index >= 0) dropIndex = dropIndexFromChip(chip, event, index);
+                }
+            }
+            clearQueueDropMarks(section);
+            chainDrag = null;
+            handleQueueDrop(stage, payload, dropIndex);
+        });
+        if (!useGap) {
+            Array.from(list.querySelectorAll('.tk-chip')).forEach((chip, index) => {
+                chip.addEventListener('dragover', (event) => {
+                    if (!queueAcceptsDrag(stage, chainDrag)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.dataTransfer.dropEffect = 'move';
+                    section.classList.add('tk-queue--drop');
+                });
+            });
+        }
+    }
+
     function queueColumn(title, items, kicker, osasto, listOsasto, openPaketit, onlyDone, stage) {
         const total = items.reduce((sum, item) => sum + item.count, 0);
         const section = element('section', 'tk-queue');
@@ -1049,7 +1424,7 @@
         row.appendChild(element('span', 'tk-total', String(total)));
         head.appendChild(row);
         const list = element('div', 'tk-queue-list');
-        const dragKind = stage === 'hitsaus' ? 'hitsaus' : (stage === 'listotus' ? 'listotus' : '');
+        const dragKind = stage === 'hitsaus' ? 'hitsaus' : (stage === 'listotus' ? 'listotus' : (stage === 'saha' ? 'saha' : (stage === 'maalaus' ? 'maalaus' : '')));
         const checkpoint = stage === 'maalaus' ? 'maalattu' : (stage === 'saha' ? 'sahattu' : (stage === 'tehty' ? 'tehty' : ''));
         items.forEach((item) => list.appendChild(jobNode(item, 'tk-chip', osasto, false, dragKind, '', checkpoint)));
         if (!items.length) list.appendChild(element('p', 'tk-queue-empty', 'Tyhjä'));
@@ -1082,26 +1457,8 @@
             });
         }
         section.append(head, list);
-        if (stage === 'hitsaus' || stage === 'listotus') {
-            section.addEventListener('dragover', (event) => {
-                if (!chainDrag || chainDrag.kind !== stage || !chainDrag.fromUserId) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                section.classList.add('tk-queue--drop');
-            });
-            section.addEventListener('dragleave', (event) => {
-                if (event.relatedTarget && section.contains(event.relatedTarget)) return;
-                section.classList.remove('tk-queue--drop');
-            });
-            section.addEventListener('drop', (event) => {
-                const payload = chainDrag;
-                section.classList.remove('tk-queue--drop');
-                if (!payload || payload.kind !== stage || !payload.fromUserId) return;
-                event.preventDefault();
-                chainDrag = null;
-                if (typeof clearTekijaGreenJob === 'function') clearTekijaGreenJob(payload.fromUserId);
-                render();
-            });
+        if (stage === 'saha' || stage === 'hitsaus' || stage === 'maalaus' || stage === 'listotus') {
+            bindQueueDropTarget(section, list, stage, items);
         }
         return section;
     }
@@ -1302,11 +1659,70 @@
         maalattuHold.delete(String(key || ''));
     }
 
-    function queueJobIds(stage) {
-        const rows = buildModel().queues[String(stage || '')] || [];
-        const ids = new Set();
-        rows.forEach((row) => ids.add(String(row.jobNumber)));
+    function queueJobOrder(stage) {
+        const model = buildModel();
+        const ids = [];
+        const seen = new Set();
+        const add = (jobNumber) => {
+            const id = String(jobNumber || '');
+            if (!id || seen.has(id)) return;
+            seen.add(id);
+            ids.push(id);
+        };
+        if (String(stage || '') === 'hitsaus') {
+            model.hitsausPeople.forEach((person) => {
+                const lane = model.hitsausLanes.get(person.id);
+                if (lane) add(lane.jobNumber);
+            });
+        }
+        (model.queues[String(stage || '')] || []).forEach((row) => add(row.jobNumber));
         return ids;
+    }
+
+    function queueCartOrder() {
+        const model = buildModel();
+        const rows = [];
+        const seen = new Set();
+        const add = (jobNumber, cart, onLane) => {
+            const job = String(jobNumber || '');
+            const cartKey = String(cart || '').trim();
+            if (!job || !cartKey) return;
+            const key = job + '|' + cartKey;
+            if (seen.has(key)) return;
+            seen.add(key);
+            rows.push({ jobNumber: job, cart: cartKey, onLane: !!onLane });
+        };
+        model.hitsausPeople.forEach((person) => {
+            const lane = model.hitsausLanes.get(person.id);
+            if (lane) add(lane.jobNumber, lane.cart, true);
+        });
+        (model.queues.hitsaus || []).forEach((row) => add(row.jobNumber, row.cart, false));
+        return rows;
+    }
+
+    function queueJobIds(stage) {
+        return new Set(queueJobOrder(stage));
+    }
+
+    function jobOnHitsausLane(jobNumber) {
+        const id = String(jobNumber || '');
+        if (!id) return false;
+        const lanes = buildModel().hitsausLanes;
+        for (const record of lanes.values()) {
+            if (String(record.jobNumber) === id) return true;
+        }
+        return false;
+    }
+
+    function cartOnHitsausLane(jobNumber, cart) {
+        const job = String(jobNumber || '');
+        const cartKey = String(cart || '').trim();
+        if (!job || !cartKey) return false;
+        const lanes = buildModel().hitsausLanes;
+        for (const record of lanes.values()) {
+            if (String(record.jobNumber) === job && String(record.cart || '') === cartKey) return true;
+        }
+        return false;
     }
 
     window.Tuotantoketju = {
@@ -1317,6 +1733,10 @@
         releaseHold: releaseHold,
         isHoldingOsasto: function () { return holdingOsasto; },
         queueJobIds: queueJobIds,
+        queueJobOrder: queueJobOrder,
+        queueCartOrder: queueCartOrder,
+        jobOnHitsausLane: jobOnHitsausLane,
+        cartOnHitsausLane: cartOnHitsausLane,
         holdMaalattuMove: holdMaalattuMove,
         releaseMaalattuHold: releaseMaalattuHold
     };
