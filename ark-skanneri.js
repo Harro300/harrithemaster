@@ -1404,6 +1404,89 @@
         return 'job_' + encodeURIComponent(String(jobNumber));
     }
 
+    function arkPlaceKey(product) {
+        function round(value) { return Math.round(Number(value) * 10000) / 10000; }
+        return [
+            String((product && product.name) || '').trim(),
+            String((product && product.file) || ''),
+            Number(product && product.page) || 1,
+            round(product && product.x),
+            round(product && product.y),
+            round(product && product.w),
+            round(product && product.h)
+        ].join('|');
+    }
+
+    function arkCopyBaseName(name) {
+        var match = String(name || '').match(/^(.*) \((\d+)\)\.pdf$/i);
+        return match ? (match[1] + '.pdf') : '';
+    }
+
+    function findArkFileByName(files, name) {
+        var want = String(name || '').toLowerCase();
+        if (!want) return null;
+        for (var i = 0; i < files.length; i++) {
+            if (files[i] && String(files[i].name || '').toLowerCase() === want) return files[i];
+        }
+        return null;
+    }
+
+    function collapseArkCopyFiles(files, products) {
+        var list = Array.isArray(files) ? files.filter(function (file) { return file && file.name; }) : [];
+        var remap = {};
+        var dropped = [];
+        var keptFiles = [];
+        list.forEach(function (file) {
+            var baseName = arkCopyBaseName(file.name);
+            var baseFile = baseName ? findArkFileByName(list, baseName) : null;
+            if (baseFile && String(baseFile.name) !== String(file.name)) {
+                remap[file.name] = baseFile.name;
+                dropped.push(file);
+                return;
+            }
+            keptFiles.push(file);
+        });
+        var seen = {};
+        var keptProducts = [];
+        (Array.isArray(products) ? products : []).forEach(function (product) {
+            if (!product) return;
+            var next = {};
+            Object.keys(product).forEach(function (key) { next[key] = product[key]; });
+            if (remap[next.file]) next.file = remap[next.file];
+            var key = arkPlaceKey(next);
+            var existing = seen[key];
+            if (existing) {
+                if (!existing.id && next.id) existing.id = next.id;
+                if (!existing.gradusName && next.gradusName) existing.gradusName = next.gradusName;
+                if ((!Array.isArray(existing.gradusNames) || !existing.gradusNames.length) && Array.isArray(next.gradusNames)) {
+                    existing.gradusNames = next.gradusNames.slice();
+                }
+                return;
+            }
+            seen[key] = next;
+            keptProducts.push(next);
+        });
+        return {
+            files: keptFiles,
+            products: keptProducts,
+            dropped: dropped,
+            changed: dropped.length > 0
+        };
+    }
+
+    async function deleteArkStoredFiles(fb, files) {
+        if (!fb || !fb.storage || typeof fb.deleteObject !== 'function' || typeof fb.storageRef !== 'function') return;
+        var list = Array.isArray(files) ? files : [];
+        for (var i = 0; i < list.length; i++) {
+            if (!list[i] || !list[i].path) continue;
+            try {
+                await fb.deleteObject(fb.storageRef(fb.storage, list[i].path));
+            } catch (error) {
+                console.warn('ARK-kopion poisto epäonnistui:', list[i].path, error);
+            }
+        }
+    }
+
     function clampUnit(value) {
         var n = Number(value);
         if (!isFinite(n)) return 0;
@@ -1452,8 +1535,9 @@
             var docRef = fb.doc(fb.db, 'arkTiedostot', docId);
             var existing = await fb.getDoc(docRef);
             var existingData = existing.exists() ? (existing.data() || {}) : {};
-            var existingFiles = Array.isArray(existingData.files) ? existingData.files : [];
-            var previous = Array.isArray(existingData.products) ? existingData.products : [];
+            var collapsed = collapseArkCopyFiles(existingData.files, existingData.products);
+            var existingFiles = collapsed.files;
+            var previous = collapsed.products;
             var wanted = {};
             queue.forEach(function (hit) {
                 if (hit.file) wanted[hit.file] = true;
@@ -1474,42 +1558,32 @@
                 }
                 return next;
             }
-            var replacing = {};
+            var reusedFiles = {};
             var storedName = {};
             var uploaded = [];
+            var usedStored = {};
             for (var i = 0; i < files.length; i++) {
                 var original = files[i].name;
-                var existingFile = existingFiles.filter(function (file) { return file && file.name === original; })[0];
-                var canReplace = !!(existingFile && restoredFileNames[original] && rememberedJob === jobNumber);
-                var stored = canReplace ? original : uniqueStoredName(original);
+                var existingFile = findArkFileByName(existingFiles, original);
+                var reuseSameFile = !!(existingFile && !usedStored[existingFile.name]);
+                var stored = reuseSameFile ? existingFile.name : uniqueStoredName(original);
                 taken[stored] = true;
                 storedName[original] = stored;
-                if (canReplace) replacing[stored] = true;
-                var path = (canReplace && existingFile.path)
+                usedStored[stored] = true;
+                if (reuseSameFile) reusedFiles[stored] = true;
+                var path = (reuseSameFile && existingFile.path)
                     ? existingFile.path
                     : ('arkTiedostot/' + docId + '/' + encodeURIComponent(stored));
                 await fb.uploadBytes(fb.storageRef(fb.storage, path), files[i], { contentType: 'application/pdf' });
                 uploaded.push({ name: stored, path: path });
             }
             var keptFiles = existingFiles.filter(function (file) {
-                return file && file.name && !replacing[file.name];
+                return file && file.name && !reusedFiles[file.name];
             });
             var keptProducts = previous.filter(function (product) {
-                return product && !replacing[String(product.file || '')];
+                return !!product;
             });
             var usedPrevious = {};
-            function arkPlaceKey(product) {
-                function round(value) { return Math.round(Number(value) * 10000) / 10000; }
-                return [
-                    String(product.name || '').trim(),
-                    String(product.file || ''),
-                    Number(product.page) || 1,
-                    round(product.x),
-                    round(product.y),
-                    round(product.w),
-                    round(product.h)
-                ].join('|');
-            }
             var products = [];
             for (var q = 0; q < queue.length; q++) {
                 var hit = queue[q];
@@ -1529,19 +1603,17 @@
                     h: height ? clampUnit((box.h || 0) / height) : 0
                 };
                 var place = arkPlaceKey(draft);
-                var match = null;
+                var alreadySaved = false;
                 for (var prev = 0; prev < previous.length; prev++) {
                     if (usedPrevious[prev]) continue;
-                    if (!replacing[String((previous[prev] || {}).file || '')]) continue;
                     if (arkPlaceKey(previous[prev] || {}) === place) {
-                        match = previous[prev];
                         usedPrevious[prev] = true;
+                        alreadySaved = true;
                         break;
                     }
                 }
-                draft.id = match && match.id ? String(match.id) : ('ark_' + q + '_' + Math.random().toString(36).slice(2, 8));
-                if (match && match.gradusName) draft.gradusName = match.gradusName;
-                if (match && Array.isArray(match.gradusNames)) draft.gradusNames = match.gradusNames.slice();
+                if (alreadySaved) continue;
+                draft.id = 'ark_' + q + '_' + Math.random().toString(36).slice(2, 8);
                 products.push(draft);
             }
             var saved = {
@@ -1553,6 +1625,7 @@
             };
             if (existingData.packages) saved.packages = existingData.packages;
             await fb.setDoc(docRef, saved);
+            await deleteArkStoredFiles(fb, collapsed.dropped);
             rememberedJob = jobNumber;
             uploaded.forEach(function (file) {
                 restoredFileNames[file.name] = true;
@@ -1863,7 +1936,9 @@
         prepareRestore: prepareRestore,
         finishRestore: finishRestore,
         restoreJob: restoreSavedJob,
-        setViewMode: setViewMode
+        setViewMode: setViewMode,
+        collapseArkCopyFiles: collapseArkCopyFiles,
+        deleteArkStoredFiles: deleteArkStoredFiles
     };
 
     if (document.readyState === 'loading') {

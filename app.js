@@ -5250,7 +5250,30 @@ async function openSavedArkScanner(jobNumber, itemName) {
             return;
         }
         const data = snap.data() || {};
-        const storedFiles = Array.isArray(data.files) ? data.files : [];
+        let storedFiles = Array.isArray(data.files) ? data.files : [];
+        let storedProducts = Array.isArray(data.products) ? data.products : [];
+        if (window.arkScanApp && typeof window.arkScanApp.collapseArkCopyFiles === 'function') {
+            const collapsed = window.arkScanApp.collapseArkCopyFiles(storedFiles, storedProducts);
+            if (collapsed && collapsed.changed) {
+                storedFiles = collapsed.files;
+                storedProducts = collapsed.products;
+                const user = fb.auth && fb.auth.currentUser;
+                if (fb.setDoc && user) {
+                    const docRef = fb.doc(fb.db, 'arkTiedostot', getTuotantoJobDocId(jobNumber));
+                    await fb.setDoc(docRef, {
+                        ...data,
+                        files: storedFiles,
+                        products: storedProducts,
+                        updatedBy: user.email || '',
+                        updatedAt: fb.serverTimestamp ? fb.serverTimestamp() : data.updatedAt
+                    });
+                    if (typeof window.arkScanApp.deleteArkStoredFiles === 'function') {
+                        await window.arkScanApp.deleteArkStoredFiles(fb, collapsed.dropped);
+                    }
+                    if (typeof clearArkNameSuggestCache === 'function') clearArkNameSuggestCache(jobNumber);
+                }
+            }
+        }
         const files = [];
         for (const file of storedFiles) {
             if (!file || !file.path || !file.name) continue;
@@ -5271,7 +5294,7 @@ async function openSavedArkScanner(jobNumber, itemName) {
         const restored = await window.arkScanApp.restoreJob({
             jobNumber: String(data.jobNumber || jobNumber).trim(),
             files,
-            products: Array.isArray(data.products) ? data.products : [],
+            products: storedProducts,
             focusName: focusName
         });
         if (focusName && restored && restored.focusFound === false) {
