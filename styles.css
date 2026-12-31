@@ -1625,6 +1625,48 @@ h5 {
     box-shadow: 0 2px 8px var(--card-shadow);
 }
 
+.ark-tiedosto-rivi {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ark-tiedosto-rivi .ark-tiedosto-sisalto {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ark-tiedosto-poista {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.ark-tiedosto-poista:hover,
+.ark-tiedosto-poista:focus-visible {
+    background: rgba(220, 53, 69, 0.12);
+    color: #dc3545;
+    outline: none;
+}
+
 .ark-name-field {
     position: relative;
 }
@@ -1723,6 +1765,15 @@ h5 {
     font-size: 0.75rem;
     font-weight: 700;
     white-space: nowrap;
+}
+
+.ark-name-group-title {
+    padding: 8px 12px 4px;
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
 }
 
 /* Admin Lock Button */

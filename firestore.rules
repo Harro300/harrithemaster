@@ -85,11 +85,10 @@ service cloud.firestore {
     }
 
     // ARK-pohjapiirustukset työnumerolla. PDF-tavut ovat Storagessa.
-    // Henkilöstö lukee, luo ja päivittää, vain admin poistaa.
+    // Henkilöstö lukee, luo, päivittää ja poistaa. Asentaja lukee.
     match /arkTiedostot/{document=**} {
       allow read: if isStaff() || isInstaller();
-      allow create, update: if isStaff();
-      allow delete: if isAdmin();
+      allow create, update, delete: if isStaff();
     }
 
     // Kaikki muu estetty

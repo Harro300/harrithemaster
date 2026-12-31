@@ -115,6 +115,8 @@
 #arkTiedostoModal.arkScan-is-view #arkScanPending,
 #arkTiedostoModal.arkScan-is-view #arkScanMissing,
 #arkTiedostoModal.arkScan-is-view #arkScanQueue .arkScan-toiminnot,
+#arkTiedostoModal.arkScan-is-view #arkScanSplitBtn,
+#arkTiedostoModal.arkScan-is-view #arkScanBatchPanel,
 #arkTiedostoModal.arkScan-is-view .arkScan-kehys-ala .arkScan-kehys-napit {
     display: none;
 }
@@ -389,6 +391,11 @@
     font-size: 0.76rem;
     font-weight: 500;
     color: var(--teksti);
+    cursor: pointer;
+}#arkTiedostoModal .arkScan-scanner-file-chip.is-selected {
+    border-color: rgba(47, 111, 74, 0.45);
+    background: #d9f2e3;
+    color: #1f5a38;
 }#arkTiedostoModal .arkScan-scanner-file-chip-name {
     overflow-wrap: anywhere;
     line-height: 1.2;
@@ -802,6 +809,95 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+}#arkTiedostoModal .arkScan-tarkistus-napit {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+}#arkTiedostoModal .arkScan-era-paneeli {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--viiva-vahva);
+    border-radius: 12px;
+    background: var(--pinta);
+}#arkTiedostoModal .arkScan-era-paneeli[hidden] { display: none; }#arkTiedostoModal .arkScan-era-kentta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}#arkTiedostoModal .arkScan-era-kentta label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--teksti-2);
+}#arkTiedostoModal .arkScan-era-kentta input,
+#arkTiedostoModal .arkScan-era-paneeli input[type="number"] {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--viiva-vahva);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--teksti);
+    font: inherit;
+}#arkTiedostoModal .arkScan-era-paneeli-toiminnot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}#arkTiedostoModal .arkScan-era-napit {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}#arkTiedostoModal .arkScan-era-napit[hidden] { display: none; }#arkTiedostoModal .arkScan-era-nappi {
+    padding: 6px 10px;
+    border: 1px solid var(--viiva-vahva);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.7);
+    color: var(--teksti-2);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+}#arkTiedostoModal .arkScan-era-nappi.is-active {
+    color: #f6f1e7;
+    border-color: #0f1012;
+    background: #17181b;
+}#arkTiedostoModal .arkScan-era-ryhma {
+    margin-bottom: 10px;
+    padding: 6px 8px 2px;
+    border: 1px dashed transparent;
+    border-radius: 10px;
+}#arkTiedostoModal .arkScan-era-ryhma.is-drop-target {
+    border-color: var(--aksentti-reuna);
+    background: var(--aksentti-heikko);
+}#arkTiedostoModal .arkScan-era-otsake {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+}#arkTiedostoModal .arkScan-era-nimi {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--aksentti);
+}#arkTiedostoModal .arkScan-era-poista {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--teksti-3);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+}#arkTiedostoModal .arkScan-era-poista:hover { color: var(--virhe); background: rgba(162, 57, 44, 0.08); }#arkTiedostoModal .arkScan-era-tyhja {
+    padding: 6px 0 8px;
+    font-size: 0.78rem;
+    color: var(--teksti-3);
 }#arkTiedostoModal #arkScanSummary { margin-top: -8px; }#arkTiedostoModal .arkScan-result-section-label {
     margin-bottom: 6px;
     font-size: 0.68rem;

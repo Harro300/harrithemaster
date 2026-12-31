@@ -29,6 +29,12 @@
     var rememberedJob = '';
     var restoreToken = 0;
     var restoredFileNames = {};
+    var batches = [];
+    var batchDraft = [];
+    var activeBatchId = null;
+    var scanTargetNames = {};
+    var activeQueueIndex = null;
+    var queueIdSeq = 1;
 
     function $(id) {
         return document.getElementById(id);
@@ -73,12 +79,65 @@
         }
         host.style.display = '';
         host.innerHTML = selectedFiles.map(function (f, i) {
-            return '<span class="arkScan-scanner-file-chip">' +
+            var selected = !!scanTargetNames[f.name];
+            return '<span class="arkScan-scanner-file-chip' + (selected ? ' is-selected' : '') +
+                '" data-scan-file="' + escapeHtml(f.name) + '" role="button" tabindex="0" aria-pressed="' +
+                (selected ? 'true' : 'false') + '">' +
                 '<span class="arkScan-scanner-file-chip-name">' + escapeHtml(f.name) + '</span>' +
                 '<button type="button" class="arkScan-scanner-file-chip-remove" data-index="' + i +
                 '" aria-label="Poista ' + escapeHtml(f.name) + '">×</button>' +
                 '</span>';
         }).join('');
+    }
+
+    function retainScanTargets(addedNames) {
+        var next = {};
+        selectedFiles.forEach(function (file) {
+            if (addedNames && addedNames[file.name]) next[file.name] = true;
+            else if (Object.prototype.hasOwnProperty.call(scanTargetNames, file.name)) next[file.name] = !!scanTargetNames[file.name];
+            else next[file.name] = true;
+        });
+        scanTargetNames = next;
+    }
+
+    function selectedScanFiles() {
+        return selectedFiles.filter(function (file) { return !!scanTargetNames[file.name]; });
+    }
+
+    function toggleScanTarget(fileName) {
+        var name = String(fileName || '');
+        if (!name) return;
+        scanTargetNames[name] = !scanTargetNames[name];
+        renderFileList();
+    }
+
+    function acceptedPlaceKey(item) {
+        function round(value) { return Math.round(Number(value) * 100) / 100; }
+        var box = (item && (item.bbox || item.crop)) || {};
+        return [
+            String((item && item.file) || ''),
+            Number(item && item.page) || 1,
+            round(box.x),
+            round(box.y),
+            round(box.w),
+            round(box.h),
+            String((item && (item.full || item.name)) || '').trim()
+        ].join('|');
+    }
+
+    function previewFilesForSession(scanFiles) {
+        var names = {};
+        var list = [];
+        function add(file) {
+            if (!file || names[file.name]) return;
+            names[file.name] = true;
+            list.push(file);
+        }
+        (scanFiles || []).forEach(add);
+        queue.forEach(function (item) {
+            add(selectedFiles.filter(function (file) { return file.name === item.file; })[0]);
+        });
+        return list;
     }
 
     function persistArkDraft() {
@@ -101,6 +160,9 @@
         lastMissing = [];
         lastFileCount = 0;
         activeIndex = null;
+        activeQueueIndex = null;
+        scanTargetNames = {};
+        resetBatches();
         var review = $('arkScanReview');
         if (review) review.style.display = 'none';
         clearPreview();
@@ -112,11 +174,33 @@
 
     function removeFile(index) {
         if (index < 0 || index >= selectedFiles.length) return;
+        var removed = selectedFiles[index];
         selectedFiles.splice(index, 1);
         var fi = $('arkScanFileInput');
         if (fi) fi.value = '';
+        if (!selectedFiles.length) {
+            renderFileList();
+            resetScanUi();
+            return;
+        }
+        if (removed && removed.name) {
+            delete scanTargetNames[removed.name];
+            queue = queue.filter(function (item) { return item.file !== removed.name; });
+            candidates = candidates.filter(function (cand) { return cand.file !== removed.name; });
+            if (activeIndex != null && !candidates[activeIndex]) activeIndex = null;
+            activeQueueIndex = null;
+        }
+        retainScanTargets();
         renderFileList();
-        resetScanUi();
+        if (lastPreview && removed && lastPreview.some(function (item) { return item.fileName === removed.name; })) {
+            clearPreview();
+        }
+        if (queue.length || candidates.length) renderReview();
+        else {
+            var review = $('arkScanReview');
+            if (review) review.style.display = 'none';
+        }
+        persistArkDraft();
     }
 
     function escapeHtml(s) {
@@ -125,6 +209,291 @@
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;');
+    }
+
+    function createArkBatchId() {
+        return 'blk_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    }
+
+    function resetBatches() {
+        batches = [];
+        batchDraft = [];
+        activeBatchId = null;
+        closeBatchPanel();
+        renderBatchButtons();
+    }
+
+    function batchById(batchId) {
+        var id = String(batchId || '');
+        if (!id) return null;
+        for (var i = 0; i < batches.length; i++) {
+            if (batches[i] && batches[i].id === id) return batches[i];
+        }
+        return null;
+    }
+
+    function closeBatchPanel() {
+        var panel = $('arkScanBatchPanel');
+        var btn = $('arkScanSplitBtn');
+        if (panel) panel.hidden = true;
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function parseBatchCount(raw) {
+        var count = parseInt(String(raw == null ? '' : raw).trim(), 10);
+        return isFinite(count) ? count : null;
+    }
+
+    function batchCountMin() {
+        return batches.length > 0 ? Math.max(2, batches.length) : 2;
+    }
+
+    function renderBatchFields() {
+        var container = $('arkScanBatchFields');
+        var countInput = $('arkScanBatchCount');
+        if (!container || !countInput) return;
+        var minCount = batchCountMin();
+        countInput.min = String(minCount);
+        countInput.max = '20';
+        var parsed = parseBatchCount(countInput.value);
+        if (parsed === null) return;
+        var count = Math.max(minCount, Math.min(20, parsed));
+        var previous = Array.prototype.slice.call(container.querySelectorAll('.arkScan-era-nimi-kentta'));
+        container.innerHTML = '';
+        for (var i = 0; i < count; i++) {
+            var existing = batchDraft[i] || {};
+            var wrap = document.createElement('div');
+            wrap.className = 'arkScan-era-kentta';
+            var label = document.createElement('label');
+            label.setAttribute('for', 'arkScanBatchName_' + i);
+            label.textContent = 'Erä ' + (i + 1);
+            var input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'arkScan-era-nimi-kentta';
+            input.id = 'arkScanBatchName_' + i;
+            input.value = ((previous[i] && previous[i].value) || '').trim() || String(existing.name || '').trim() || ('Erä ' + (i + 1));
+            var blockId = (previous[i] && previous[i].dataset.blockId) || existing.id || '';
+            if (blockId) input.dataset.blockId = blockId;
+            wrap.appendChild(label);
+            wrap.appendChild(input);
+            container.appendChild(wrap);
+        }
+    }
+
+    function openBatchPanel() {
+        if (isViewMode()) return;
+        batchDraft = batches.map(function (batch) {
+            return { id: batch.id, name: batch.name || '' };
+        });
+        var countInput = $('arkScanBatchCount');
+        var minCount = batchCountMin();
+        if (countInput) {
+            countInput.min = String(minCount);
+            countInput.max = '20';
+            countInput.value = String(Math.max(minCount, batchDraft.length || 2));
+        }
+        var container = $('arkScanBatchFields');
+        if (container) container.innerHTML = '';
+        renderBatchFields();
+        var panel = $('arkScanBatchPanel');
+        var btn = $('arkScanSplitBtn');
+        if (panel) panel.hidden = false;
+        if (btn) btn.setAttribute('aria-expanded', 'true');
+    }
+
+    function commitBatchCount() {
+        var countInput = $('arkScanBatchCount');
+        if (!countInput) return;
+        var minCount = batchCountMin();
+        var parsed = parseBatchCount(countInput.value);
+        countInput.value = String(parsed === null ? minCount : Math.max(minCount, Math.min(20, parsed)));
+        renderBatchFields();
+    }
+
+    function confirmBatches() {
+        var parsedCount = parseBatchCount($('arkScanBatchCount') && $('arkScanBatchCount').value);
+        if (parsedCount === null) {
+            showError('Anna erien määrä.');
+            return;
+        }
+        commitBatchCount();
+        var inputs = Array.prototype.slice.call(document.querySelectorAll('#arkScanBatchFields .arkScan-era-nimi-kentta'));
+        var entries = inputs.map(function (input) {
+            return { name: String(input.value || '').trim(), id: input.dataset.blockId || '' };
+        });
+        if (entries.length < 2 || entries.some(function (entry) { return !entry.name; })) {
+            showError('Anna kaikille erille nimi.');
+            return;
+        }
+        var unique = {};
+        for (var i = 0; i < entries.length; i++) {
+            var key = entries[i].name.toLowerCase();
+            if (unique[key]) {
+                showError('Erien nimien pitää olla yksilöllisiä.');
+                return;
+            }
+            unique[key] = true;
+        }
+        var known = {};
+        batchDraft.forEach(function (batch) {
+            if (batch && batch.id) known[batch.id] = true;
+        });
+        batches = entries.map(function (entry) {
+            return {
+                id: known[entry.id] ? entry.id : createArkBatchId(),
+                name: entry.name
+            };
+        });
+        if (activeBatchId && !batchById(activeBatchId)) activeBatchId = null;
+        queue.forEach(function (item) {
+            if (item.blockId && !batchById(item.blockId)) item.blockId = null;
+        });
+        showError('');
+        closeBatchPanel();
+        renderReview();
+    }
+
+    function removeBatch(batchId) {
+        var batch = batchById(batchId);
+        if (!batch) return;
+        if (!window.confirm('Poistetaanko erä ' + batch.name + '? Tuotteet siirtyvät Ei erää -listalle.')) return;
+        batches = batches.filter(function (entry) { return entry.id !== batchId; });
+        batchDraft = batchDraft.filter(function (entry) { return entry.id !== batchId; });
+        if (activeBatchId === batchId) activeBatchId = null;
+        queue.forEach(function (item) {
+            if (item.blockId === batchId) item.blockId = null;
+        });
+        if (!batches.length) resetBatches();
+        renderReview();
+    }
+
+    function renderBatchButtons() {
+        var host = $('arkScanQueueBatches');
+        if (!host) return;
+        if (!batches.length || isViewMode()) {
+            host.hidden = true;
+            host.innerHTML = '';
+            return;
+        }
+        host.hidden = false;
+        host.innerHTML = batches.map(function (batch) {
+            var pressed = batch.id === activeBatchId;
+            return '<button type="button" class="arkScan-era-nappi' + (pressed ? ' is-active' : '') +
+                '" data-batch-id="' + escapeHtml(batch.id) + '" aria-pressed="' + (pressed ? 'true' : 'false') + '">' +
+                escapeHtml(batch.name) + '</button>';
+        }).join('');
+    }
+
+    function queueRowHtml(item, queueIndex) {
+        var meta = (item.file || '') + ' · s. ' + (item.page || 1);
+        return resultRowHtml(item.full, meta, null, activeQueueIndex === queueIndex, {
+            draggable: batches.length > 0 && !isViewMode(),
+            queueIndex: queueIndex
+        });
+    }
+
+    function renderAcceptedQueue() {
+        var queueHost = $('arkScanQueueList');
+        if (!queueHost) return;
+        renderBatchButtons();
+        if (!queue.length) {
+            queueHost.innerHTML = '<div class="arkScan-result-empty">Ei hyväksyttyjä rajauksia.</div>';
+            return;
+        }
+        if (!batches.length) {
+            queueHost.innerHTML = queue.map(function (item, index) {
+                return queueRowHtml(item, index);
+            }).join('');
+            return;
+        }
+        var html = batches.map(function (batch) {
+            var rows = [];
+            queue.forEach(function (item, index) {
+                if (item.blockId === batch.id) rows.push(queueRowHtml(item, index));
+            });
+            var items = rows.length ? rows.join('') : '<div class="arkScan-era-tyhja">Raahaa tuote tähän</div>';
+            var removeBtn = isViewMode() ? '' :
+                '<button type="button" class="arkScan-era-poista" data-remove-batch="' + escapeHtml(batch.id) +
+                '" title="Poista erä" aria-label="Poista erä ' + escapeHtml(batch.name) + '">×</button>';
+            return '<section class="arkScan-era-ryhma" data-ark-drop="' + escapeHtml(batch.id) + '">' +
+                '<div class="arkScan-era-otsake"><span class="arkScan-era-nimi">' + escapeHtml(batch.name) + '</span>' +
+                removeBtn + '</div>' + items + '</section>';
+        }).join('');
+        var loose = [];
+        queue.forEach(function (item, index) {
+            if (!batchById(item.blockId)) loose.push(queueRowHtml(item, index));
+        });
+        html += '<section class="arkScan-era-ryhma" data-ark-drop="">' +
+            '<div class="arkScan-era-otsake"><span class="arkScan-era-nimi">Ei erää</span></div>' +
+            (loose.length ? loose.join('') : '<div class="arkScan-era-tyhja">Raahaa tuote tähän</div>') +
+            '</section>';
+        queueHost.innerHTML = html;
+        bindQueueDrag();
+    }
+
+    function bindQueueDrag() {
+        var list = $('arkScanQueueList');
+        if (!list || !batches.length || isViewMode()) return;
+        list.querySelectorAll('[data-ark-queue-index]').forEach(function (row) {
+            row.addEventListener('dragstart', function (event) {
+                event.dataTransfer.setData('text/plain', row.getAttribute('data-ark-queue-index') || '');
+                event.dataTransfer.effectAllowed = 'move';
+            });
+        });
+        list.querySelectorAll('[data-ark-drop]').forEach(function (zone) {
+            zone.addEventListener('dragover', function (event) {
+                event.preventDefault();
+                zone.classList.add('is-drop-target');
+            });
+            zone.addEventListener('dragleave', function (event) {
+                if (zone.contains(event.relatedTarget)) return;
+                zone.classList.remove('is-drop-target');
+            });
+            zone.addEventListener('drop', function (event) {
+                event.preventDefault();
+                zone.classList.remove('is-drop-target');
+                var index = Number(event.dataTransfer.getData('text/plain'));
+                var item = queue[index];
+                if (!item) return;
+                var dropId = zone.getAttribute('data-ark-drop') || '';
+                item.blockId = dropId && batchById(dropId) ? dropId : null;
+                renderReview();
+            });
+        });
+    }
+
+    function normalizeStoredBatches(raw) {
+        return (Array.isArray(raw) ? raw : []).map(function (batch) {
+            return {
+                id: String((batch && batch.id) || '').trim(),
+                name: String((batch && batch.name) || '').trim()
+            };
+        }).filter(function (batch) { return batch.id && batch.name; });
+    }
+
+    function mergeArkBatches(existing, incoming) {
+        var merged = normalizeStoredBatches(existing);
+        var remap = {};
+        normalizeStoredBatches(incoming).forEach(function (batch) {
+            var byId = null;
+            var byName = null;
+            for (var i = 0; i < merged.length; i++) {
+                if (merged[i].id === batch.id) byId = merged[i];
+                if (merged[i].name.toLowerCase() === batch.name.toLowerCase()) byName = merged[i];
+            }
+            if (byId) {
+                byId.name = batch.name;
+                remap[batch.id] = byId.id;
+                return;
+            }
+            if (byName) {
+                remap[batch.id] = byName.id;
+                return;
+            }
+            merged.push({ id: batch.id, name: batch.name });
+            remap[batch.id] = batch.id;
+        });
+        return { batches: merged, remap: remap };
     }
 
     function fileKey(f) {
@@ -141,18 +510,20 @@
         selectedFiles.forEach(function (f) {
             seen[fileKey(f)] = true;
         });
+        var added = {};
         pdfs.forEach(function (f) {
             var key = fileKey(f);
             if (seen[key]) return;
             seen[key] = true;
             selectedFiles.push(f);
+            added[f.name] = true;
         });
 
         var input = $('arkScanFileInput');
         if (input) input.value = '';
 
+        retainScanTargets(added);
         renderFileList();
-        resetScanUi();
         return pdfs;
     }
 
@@ -902,17 +1273,26 @@
     }
 
     function updateSelectedRow() {
-        ['arkScanFoundList', 'arkScanQueueList'].forEach(function (id) {
-            var host = $(id);
-            if (!host) return;
-            var rows = host.querySelectorAll('[data-hit-index]');
-            for (var i = 0; i < rows.length; i++) {
-                var row = rows[i];
-                var on = Number(row.getAttribute('data-hit-index')) === activeIndex;
-                row.classList.toggle('arkScan-is-selected', on);
-                row.setAttribute('aria-pressed', on ? 'true' : 'false');
+        var foundHost = $('arkScanFoundList');
+        if (foundHost) {
+            var foundRows = foundHost.querySelectorAll('[data-hit-index]');
+            for (var i = 0; i < foundRows.length; i++) {
+                var foundRow = foundRows[i];
+                var foundOn = activeQueueIndex == null && Number(foundRow.getAttribute('data-hit-index')) === activeIndex;
+                foundRow.classList.toggle('arkScan-is-selected', foundOn);
+                foundRow.setAttribute('aria-pressed', foundOn ? 'true' : 'false');
             }
-        });
+        }
+        var queueHost = $('arkScanQueueList');
+        if (queueHost) {
+            var queueRows = queueHost.querySelectorAll('[data-ark-queue-index]');
+            for (var q = 0; q < queueRows.length; q++) {
+                var queueRow = queueRows[q];
+                var queueOn = Number(queueRow.getAttribute('data-ark-queue-index')) === activeQueueIndex;
+                queueRow.classList.toggle('arkScan-is-selected', queueOn);
+                queueRow.setAttribute('aria-pressed', queueOn ? 'true' : 'false');
+            }
+        }
     }
 
     function selectionText(cand) {
@@ -987,12 +1367,60 @@
         requestAnimationFrame(syncActiveOverlay);
     }
 
+    function findCandidateForQueueItem(item) {
+        var key = acceptedPlaceKey(item);
+        for (var i = 0; i < candidates.length; i++) {
+            if (acceptedPlaceKey(candidates[i]) === key) return i;
+        }
+        return -1;
+    }
+
+    async function ensurePreviewFile(fileName) {
+        if (findPreviewItemExact(fileName)) return true;
+        var file = selectedFiles.filter(function (entry) { return entry.name === fileName; })[0];
+        var host = $('arkScanPreviewHost');
+        var preview = $('arkScanPreview');
+        if (!file || !host || !preview) return false;
+        var item = await createPreviewItem(file, 1, 1);
+        item.wrap.hidden = true;
+        host.appendChild(item.wrap);
+        if (!lastPreview) lastPreview = [];
+        lastPreview.push(item);
+        preview.style.display = '';
+        updateDrawingPicker();
+        return true;
+    }
+
+    async function focusAccepted(queueIndex) {
+        var item = queue[queueIndex];
+        if (!item) return;
+        var ready = await ensurePreviewFile(item.file);
+        if (!ready) return;
+        var match = findCandidateForQueueItem(item);
+        if (match < 0) {
+            match = candidates.length;
+            candidates.push({
+                query: item.query || item.full,
+                full: item.full,
+                page: item.page || 1,
+                file: item.file,
+                bbox: copyBBox(item.bbox),
+                crop: copyBBox(item.bbox),
+                status: 'accepted'
+            });
+        }
+        await focusHit(match);
+        activeQueueIndex = queueIndex;
+        updateSelectedRow();
+    }
+
     async function focusHit(index, options) {
         if (index < 0 || index >= candidates.length) return;
 
         endCropDrag();
         hideOverlays();
         activeIndex = index;
+        if (!options || !options.keepQueueSelection) activeQueueIndex = null;
         updateSelectedRow();
 
         var hit = candidates[index];
@@ -1080,15 +1508,20 @@
         cand.status = 'accepted';
         cand.full = text;
         cand.crop = copyBBox(crop);
-        queue = queue.filter(function (q) { return q.candidateIndex !== activeIndex; });
-        queue.push({
-            candidateIndex: activeIndex,
+        var accepted = {
+            id: queueIdSeq++,
             full: text,
             file: cand.file,
             page: cand.page || 1,
             bbox: copyBBox(crop),
-            query: cand.query
-        });
+            query: cand.query,
+            blockId: batchById(activeBatchId) ? activeBatchId : null
+        };
+        var acceptedKey = acceptedPlaceKey(accepted);
+        var previous = queue.filter(function (q) { return acceptedPlaceKey(q) === acceptedKey; })[0];
+        if (previous && previous.blockId && !accepted.blockId) accepted.blockId = previous.blockId;
+        queue = queue.filter(function (q) { return acceptedPlaceKey(q) !== acceptedKey; });
+        queue.push(accepted);
         renderReview();
         var next = nextPending(activeIndex);
         if (next >= 0) focusHit(next);
@@ -1101,8 +1534,8 @@
     function skipCrop() {
         if (activeIndex == null || !candidates[activeIndex]) return;
         var cand = candidates[activeIndex];
+        if (cand.status !== 'pending') return;
         cand.status = 'skipped';
-        queue = queue.filter(function (q) { return q.candidateIndex !== activeIndex; });
         renderReview();
         var next = nextPending(activeIndex);
         if (next >= 0) focusHit(next);
@@ -1150,14 +1583,20 @@
             showError('Lataa vähintään yksi vektori-PDF.');
             return;
         }
+        var scanFiles = selectedScanFiles();
+        if (!scanFiles.length) {
+            showError('Valitse vähintään yksi pohjapiirustus.');
+            return;
+        }
 
         showError('');
-        $('arkScanReview').style.display = 'none';
+        if (!queue.length) $('arkScanReview').style.display = 'none';
         clearPreview();
         lastItems = [];
         candidates = [];
-        queue = [];
         lastMissing = [];
+        activeIndex = null;
+        activeQueueIndex = null;
         setStatus(true, 'Avataan PDF…', 5);
 
         var extractScale = 1;
@@ -1165,10 +1604,10 @@
         var warnings = [];
 
         try {
-            for (var i = 0; i < selectedFiles.length; i++) {
-                var file = selectedFiles[i];
-                var pct = 8 + Math.round((i / selectedFiles.length) * 70);
-                setStatus(true, 'Luetaan ' + file.name + ' (' + (i + 1) + '/' + selectedFiles.length + ')…', pct);
+            for (var i = 0; i < scanFiles.length; i++) {
+                var file = scanFiles[i];
+                var pct = 8 + Math.round((i / scanFiles.length) * 70);
+                setStatus(true, 'Luetaan ' + file.name + ' (' + (i + 1) + '/' + scanFiles.length + ')…', pct);
                 var items = await extractFile(file, extractScale);
                 if (FS.totalChars(items) < FS.MIN_TEXT_CHARS) {
                     warnings.push(file.name + ': ei tekstikerrosta');
@@ -1180,6 +1619,7 @@
             if (FS.totalChars(allItems) < FS.MIN_TEXT_CHARS) {
                 setStatus(false);
                 showError('Ei tekstikerrosta — tämä skanneri tukee vain vektori-PDF:iä.');
+                if (queue.length) renderReview();
                 return;
             }
 
@@ -1187,12 +1627,16 @@
             var found = FS.findMatches(queries, allItems);
             lastItems = allItems;
             lastMissing = found.missing || [];
-            lastFileCount = selectedFiles.length;
+            lastFileCount = scanFiles.length;
 
+            var acceptedKeys = {};
+            queue.forEach(function (item) {
+                acceptedKeys[acceptedPlaceKey(item)] = true;
+            });
             candidates = [];
             found.results.forEach(function (r) {
                 r.hits.forEach(function (h) {
-                    candidates.push({
+                    var cand = {
                         query: h.query,
                         full: h.full || h.query,
                         page: h.page || 1,
@@ -1200,7 +1644,9 @@
                         bbox: copyBBox(h.bbox),
                         crop: copyBBox(h.bbox),
                         status: 'pending'
-                    });
+                    };
+                    if (acceptedKeys[acceptedPlaceKey(cand)]) return;
+                    candidates.push(cand);
                 });
             });
             candidates.sort(function (a, b) {
@@ -1224,8 +1670,9 @@
             if (host && preview) {
                 host.innerHTML = '';
                 var rendered = [];
-                for (var p = 0; p < selectedFiles.length; p++) {
-                    var item = await createPreviewItem(selectedFiles[p], extractScale, 1);
+                var previewFiles = previewFilesForSession(scanFiles);
+                for (var p = 0; p < previewFiles.length; p++) {
+                    var item = await createPreviewItem(previewFiles[p], extractScale, 1);
                     item.wrap.hidden = rendered.length > 0;
                     host.appendChild(item.wrap);
                     rendered.push(item);
@@ -1249,15 +1696,22 @@
             console.error(err);
             setStatus(false);
             showError('Skannaus epäonnistui: ' + ((err && err.message) || err));
+            if (queue.length) renderReview();
         }
     }
 
-    function resultRowHtml(text, meta, index, selected) {
-        var hitAttr = index == null ? '' :
+    function resultRowHtml(text, meta, index, selected, opts) {
+        var options = opts || {};
+        var queueAttr = options.queueIndex != null
+            ? ' role="button" tabindex="0" data-ark-queue-index="' + options.queueIndex +
+              '" aria-pressed="' + (selected ? 'true' : 'false') + '"'
+            : '';
+        var hitAttr = index == null ? queueAttr :
             ' role="button" tabindex="0" data-hit-index="' + index +
             '" aria-pressed="' + (selected ? 'true' : 'false') + '"';
-        var cls = 'arkScan-result-row' + (index != null ? ' arkScan-result-row-hit' : '') + (selected ? ' arkScan-is-selected' : '');
-        return '<div class="' + cls + '"' + hitAttr + '>' +
+        var dragAttr = options.draggable ? ' draggable="true"' : '';
+        var cls = 'arkScan-result-row' + ((index != null || options.queueIndex != null) ? ' arkScan-result-row-hit' : '') + (selected ? ' arkScan-is-selected' : '');
+        return '<div class="' + cls + '"' + hitAttr + dragAttr + '>' +
             '<span class="arkScan-result-text">' + escapeHtml(text) + '</span>' +
             '<span class="arkScan-result-meta">' + escapeHtml(meta) + '</span></div>';
     }
@@ -1288,16 +1742,8 @@
         }
         if (pendingWrap) pendingWrap.style.display = '';
 
-        var queueHost = $('arkScanQueueList');
         var queueWrap = $('arkScanQueue');
-        if (!queue.length) {
-            queueHost.innerHTML = '<div class="arkScan-result-empty">Ei hyväksyttyjä rajauksia.</div>';
-        } else {
-            queueHost.innerHTML = queue.map(function (q) {
-                var meta = (q.file || '') + ' · s. ' + (q.page || 1);
-                return resultRowHtml(q.full, meta, q.candidateIndex, q.candidateIndex === activeIndex);
-            }).join('');
-        }
+        renderAcceptedQueue();
         if (queueWrap) queueWrap.style.display = '';
         var transferBtn = $('arkScanTransferBtn');
         if (transferBtn) transferBtn.hidden = !queue.length;
@@ -1384,9 +1830,16 @@
 
     function bindResultLists() {
         function onActivate(e) {
+            if (e.target.closest('[data-remove-batch]')) return;
+            if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+            var queueRow = e.target.closest('[data-ark-queue-index]');
+            if (queueRow) {
+                if (e.type === 'keydown') e.preventDefault();
+                focusAccepted(Number(queueRow.getAttribute('data-ark-queue-index')));
+                return;
+            }
             var row = e.target.closest('[data-hit-index]');
             if (!row) return;
-            if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
             if (e.type === 'keydown') e.preventDefault();
             focusHit(Number(row.getAttribute('data-hit-index')));
         }
@@ -1538,6 +1991,8 @@
             var collapsed = collapseArkCopyFiles(existingData.files, existingData.products);
             var existingFiles = collapsed.files;
             var previous = collapsed.products;
+            var mergedBatches = mergeArkBatches(existingData.batches, batches);
+            var batchRemap = mergedBatches.remap;
             var wanted = {};
             queue.forEach(function (hit) {
                 if (hit.file) wanted[hit.file] = true;
@@ -1592,6 +2047,7 @@
                 var box = hit.bbox || {};
                 var width = size && size.w ? size.w : 0;
                 var height = size && size.h ? size.h : 0;
+                var mappedBlockId = hit.blockId && batchRemap[hit.blockId] ? batchRemap[hit.blockId] : (hit.blockId || '');
                 var draft = {
                     name: String(hit.full || hit.query || ''),
                     query: String(hit.query || ''),
@@ -1602,6 +2058,7 @@
                     w: width ? clampUnit((box.w || 0) / width) : 0,
                     h: height ? clampUnit((box.h || 0) / height) : 0
                 };
+                if (mappedBlockId) draft.blockId = mappedBlockId;
                 var place = arkPlaceKey(draft);
                 var alreadySaved = false;
                 for (var prev = 0; prev < previous.length; prev++) {
@@ -1609,6 +2066,10 @@
                     if (arkPlaceKey(previous[prev] || {}) === place) {
                         usedPrevious[prev] = true;
                         alreadySaved = true;
+                        if (batches.length) {
+                            if (mappedBlockId) previous[prev].blockId = mappedBlockId;
+                            else delete previous[prev].blockId;
+                        }
                         break;
                     }
                 }
@@ -1623,6 +2084,8 @@
                 files: keptFiles.concat(uploaded),
                 products: keptProducts.concat(products)
             };
+            if (mergedBatches.batches.length) saved.batches = mergedBatches.batches;
+            else if (Array.isArray(existingData.batches) && existingData.batches.length) saved.batches = existingData.batches;
             if (existingData.packages) saved.packages = existingData.packages;
             await fb.setDoc(docRef, saved);
             await deleteArkStoredFiles(fb, collapsed.dropped);
@@ -1684,6 +2147,8 @@
             if (file && file.name) restoredFileNames[file.name] = true;
         });
         selectedFiles = files.slice();
+        scanTargetNames = {};
+        retainScanTargets();
         renderFileList();
         clearPreview();
         lastItems = [];
@@ -1692,6 +2157,10 @@
         lastMissing = [];
         lastFileCount = files.length;
         activeIndex = null;
+        batches = normalizeStoredBatches(payload && payload.batches);
+        batchDraft = batches.map(function (batch) { return { id: batch.id, name: batch.name }; });
+        activeBatchId = null;
+        closeBatchPanel();
         var names = [];
         var i;
         for (i = 0; i < products.length; i++) {
@@ -1727,12 +2196,13 @@
                 status: 'accepted'
             });
             queue.push({
-                candidateIndex: index,
+                id: queueIdSeq++,
                 full: full,
                 file: fileName,
                 page: page,
                 bbox: copyBBox(box),
-                query: query
+                query: query,
+                blockId: batchById(product.blockId) ? String(product.blockId) : null
             });
         }
         var nameList = $('arkScanNameList');
@@ -1811,6 +2281,43 @@
             var lines = queue.map(function (q) { return q.full; }).filter(Boolean);
             copyText(lines.join('\n'), $('arkScanCopyBtn'));
         });
+        var splitBtn = $('arkScanSplitBtn');
+        if (splitBtn) {
+            splitBtn.addEventListener('click', function () {
+                var panel = $('arkScanBatchPanel');
+                if (panel && !panel.hidden) closeBatchPanel();
+                else openBatchPanel();
+            });
+        }
+        var batchCount = $('arkScanBatchCount');
+        if (batchCount) {
+            batchCount.addEventListener('input', renderBatchFields);
+            batchCount.addEventListener('blur', commitBatchCount);
+        }
+        var batchCancel = $('arkScanBatchCancelBtn');
+        if (batchCancel) batchCancel.addEventListener('click', closeBatchPanel);
+        var batchConfirm = $('arkScanBatchConfirmBtn');
+        if (batchConfirm) batchConfirm.addEventListener('click', confirmBatches);
+        var batchBtns = $('arkScanQueueBatches');
+        if (batchBtns) {
+            batchBtns.addEventListener('click', function (e) {
+                var btn = e.target.closest('[data-batch-id]');
+                if (!btn) return;
+                var batchId = btn.getAttribute('data-batch-id') || '';
+                activeBatchId = activeBatchId === batchId ? null : batchId;
+                renderReview();
+            });
+        }
+        var queueList = $('arkScanQueueList');
+        if (queueList) {
+            queueList.addEventListener('click', function (e) {
+                var removeBtn = e.target.closest('[data-remove-batch]');
+                if (!removeBtn) return;
+                e.preventDefault();
+                e.stopPropagation();
+                removeBatch(removeBtn.getAttribute('data-remove-batch') || '');
+            });
+        }
         var resetBtn = $('arkScanResetBtn');
         if (resetBtn) resetBtn.addEventListener('click', showOverview);
         $('arkScanFocusBtn').addEventListener('click', function () {
@@ -1906,10 +2413,23 @@
         if (fileList && !fileList.dataset.bound) {
             fileList.addEventListener('click', function (e) {
                 var btn = e.target.closest('.arkScan-scanner-file-chip-remove');
-                if (!btn) return;
+                if (btn) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    removeFile(Number(btn.getAttribute('data-index')));
+                    return;
+                }
+                var chip = e.target.closest('[data-scan-file]');
+                if (!chip) return;
+                toggleScanTarget(chip.getAttribute('data-scan-file'));
+            });
+            fileList.addEventListener('keydown', function (e) {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                if (e.target.closest('.arkScan-scanner-file-chip-remove')) return;
+                var chip = e.target.closest('[data-scan-file]');
+                if (!chip) return;
                 e.preventDefault();
-                e.stopPropagation();
-                removeFile(Number(btn.getAttribute('data-index')));
+                toggleScanTarget(chip.getAttribute('data-scan-file'));
             });
             fileList.dataset.bound = '1';
         }

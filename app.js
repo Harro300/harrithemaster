@@ -5299,6 +5299,7 @@ async function openSavedArkScanner(jobNumber, itemName) {
             jobNumber: String(data.jobNumber || jobNumber).trim(),
             files,
             products: storedProducts,
+            batches: Array.isArray(data.batches) ? data.batches : [],
             focusName: focusName
         });
         if (focusName && restored && restored.focusFound === false) {
@@ -5361,9 +5362,11 @@ function renderArkTiedostoLista() {
         return;
     }
     rows.forEach((row) => {
+        const rowEl = document.createElement('div');
+        rowEl.className = 'list-group-item ark-tiedosto-rivi';
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'list-group-item list-group-item-action text-start';
+        button.className = 'ark-tiedosto-sisalto';
         const title = document.createElement('strong');
         title.textContent = row.jobNumber;
         title.addEventListener('click', (event) => {
@@ -5397,8 +5400,96 @@ function renderArkTiedostoLista() {
             arkTiedostoOpenJob = arkTiedostoOpenJob === row.jobNumber ? null : row.jobNumber;
             renderArkTiedostoLista();
         });
-        host.appendChild(button);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'ark-tiedosto-poista';
+        remove.textContent = '×';
+        remove.setAttribute('aria-label', `Poista ARK-tiedosto ${row.jobNumber}`);
+        remove.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            deleteArkTiedosto(row.jobNumber, row.docId);
+        });
+        rowEl.append(button, remove);
+        host.appendChild(rowEl);
     });
+}
+
+function arkTiedostoSnapExists(snap) {
+    if (!snap) return false;
+    return typeof snap.exists === 'function' ? snap.exists() : !!snap.exists;
+}
+
+async function collectArkTiedostoDeleteTargets(job, docId) {
+    const fb = window.firebase;
+    const targets = [];
+    const seen = new Set();
+    const consider = (id, data, ref) => {
+        const key = String(id || '').trim();
+        if (!key || seen.has(key) || !ref) return;
+        seen.add(key);
+        targets.push({ id: key, data: data || {}, ref });
+    };
+    const wantedId = String(docId || '').trim();
+    const computedId = getTuotantoJobDocId(job);
+    const ids = [wantedId, computedId].filter((id, index, list) => id && list.indexOf(id) === index);
+    for (const id of ids) {
+        const ref = fb.doc(fb.db, 'arkTiedostot', id);
+        const snap = await fb.getDoc(ref);
+        if (arkTiedostoSnapExists(snap)) consider(snap.id || id, snap.data(), snap.ref || ref);
+    }
+    if (typeof fb.getDocs === 'function' && typeof fb.collection === 'function') {
+        const snap = await fb.getDocs(fb.collection(fb.db, 'arkTiedostot'));
+        snap.forEach((docSnap) => {
+            const data = docSnap.data() || {};
+            const jobNumber = String(data.jobNumber || '').trim();
+            if (jobNumber === job || docSnap.id === computedId || (wantedId && docSnap.id === wantedId)) {
+                consider(docSnap.id, data, docSnap.ref);
+            }
+        });
+    }
+    return targets;
+}
+
+async function deleteArkTiedosto(jobNumber, docId) {
+    const job = String(jobNumber || '').trim();
+    if (!job) return;
+    if (!confirm(`Poistetaanko työnumeron ${job} ARK-tiedosto?`)) return;
+    const fb = window.firebase;
+    if (!fb || !fb.db || !fb.doc || !fb.getDoc || typeof fb.deleteDoc !== 'function') {
+        showToast('ARK-tiedostoa ei voitu poistaa.', 'warning');
+        return;
+    }
+    try {
+        const targets = await collectArkTiedostoDeleteTargets(job, docId);
+        if (!targets.length) {
+            showToast('ARK-tiedostoa ei löytynyt.', 'warning');
+            await loadArkTiedostoLista();
+            return;
+        }
+        const files = [];
+        for (const target of targets) {
+            if (Array.isArray(target.data.files)) files.push(...target.data.files);
+            await fb.deleteDoc(target.ref);
+            const check = await fb.getDoc(target.ref);
+            if (arkTiedostoSnapExists(check)) {
+                throw new Error('ARK-dokumentti jäi jäljelle');
+            }
+        }
+        if (window.arkScanApp && typeof window.arkScanApp.deleteArkStoredFiles === 'function') {
+            await window.arkScanApp.deleteArkStoredFiles(fb, files);
+        }
+        clearArkNameSuggestCache(job);
+        if (arkTiedostoOpenJob === job) arkTiedostoOpenJob = null;
+        showToast(`ARK-tiedosto poistettu: ${job}`, 'success');
+        await loadArkTiedostoLista();
+        refreshArkNameSuggestionViews();
+    } catch (error) {
+        console.error('ARK-tiedoston poisto epäonnistui:', error);
+        const denied = error && (error.code === 'permission-denied' || String(error.message || '').includes('permission'));
+        showToast(denied ? 'Firestore esti ARK-tiedoston poiston. Julkaise säännöt, joissa henkilöstö saa poistaa ARK-tiedoston.' : 'ARK-tiedoston poisto epäonnistui.', 'error');
+        await loadArkTiedostoLista();
+    }
 }
 
 async function loadArkTiedostoLista() {
@@ -5431,7 +5522,7 @@ async function loadArkTiedostoLista() {
                     gradusName: String((item && item.gradusName) || '').trim()
                 })).filter((item) => item.name)
                 : [];
-            rows.push({ jobNumber, products });
+            rows.push({ jobNumber, products, docId: docSnap.id });
         });
         rows.sort((a, b) => a.jobNumber.localeCompare(b.jobNumber, 'fi', { numeric: true }));
         arkTiedostoRows = rows;
@@ -5460,24 +5551,54 @@ function arkProductKey(product, index) {
     return id || `legacy:${index}`;
 }
 
+function arkCacheEntry(jobNumber) {
+    const cached = arkNameSuggestCache.get(String(jobNumber || '').trim());
+    if (!cached) return { products: [], batches: [] };
+    if (Array.isArray(cached)) return { products: cached, batches: [] };
+    return {
+        products: Array.isArray(cached.products) ? cached.products : [],
+        batches: Array.isArray(cached.batches) ? cached.batches : []
+    };
+}
+
+function arkCachedProducts(jobNumber) {
+    return arkCacheEntry(jobNumber).products;
+}
+
+function arkCachedBatches(jobNumber) {
+    return arkCacheEntry(jobNumber).batches;
+}
+
+function normalizeArkBatches(raw) {
+    return (Array.isArray(raw) ? raw : []).map((batch) => ({
+        id: String((batch && batch.id) || '').trim(),
+        name: String((batch && batch.name) || '').trim()
+    })).filter((batch) => batch.id && batch.name);
+}
+
 async function fetchArkNameProducts(jobNumber) {
     const job = String(jobNumber || '').trim();
     if (!job) return [];
-    if (arkNameSuggestCache.has(job)) return arkNameSuggestCache.get(job);
+    if (arkNameSuggestCache.has(job)) return arkCachedProducts(job);
     const fb = window.firebase;
     if (!fb || !fb.db || typeof fb.getDoc !== 'function' || typeof fb.doc !== 'function') return [];
     try {
         const snap = await fb.getDoc(fb.doc(fb.db, 'arkTiedostot', getTuotantoJobDocId(job)));
-        const raw = snap.exists() && Array.isArray((snap.data() || {}).products) ? snap.data().products : [];
+        const data = snap.exists() ? (snap.data() || {}) : {};
+        const raw = Array.isArray(data.products) ? data.products : [];
         const products = raw.map((item, index) => ({
             key: arkProductKey(item, index),
             name: String((item && item.name) || '').trim(),
             gradusName: String((item && item.gradusName) || '').trim(),
             gradusNames: Array.isArray(item && item.gradusNames)
                 ? item.gradusNames.map((name) => String(name || '').trim()).filter(Boolean)
-                : []
+                : [],
+            blockId: String((item && item.blockId) || '').trim()
         })).filter((item) => item.name);
-        arkNameSuggestCache.set(job, products);
+        arkNameSuggestCache.set(job, {
+            products,
+            batches: normalizeArkBatches(data.batches)
+        });
         return products;
     } catch (error) {
         console.error('ARK-tuotteiden haku epäonnistui:', error);
@@ -5544,7 +5665,7 @@ function arkNameAlreadyOnProduction(jobNumber, itemName, arkProductId) {
     if (!job || !name) return false;
     const production = productionItemNames(job);
     if (production.some((existing) => productionNameMatches(existing, name))) return true;
-    const products = arkNameSuggestCache.get(job) || [];
+    const products = arkCachedProducts(job);
     if (arkProductId) {
         const selected = products.find((product) => product.key === arkProductId);
         if (selected && arkProductAlreadyTransferred(job, selected)) return true;
@@ -5610,44 +5731,71 @@ function renderArkNameSuggestions(listId, inputId, products, open) {
         return;
     }
     host.style.display = '';
-    visible.forEach((product) => {
-        const transferred = arkProductAlreadyTransferred(job, product);
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = transferred ? 'ark-name-option is-transferred' : 'ark-name-option';
-        button.disabled = transferred;
-        const row = document.createElement('span');
-        row.className = 'ark-name-option-row';
-        const title = document.createElement('span');
-        title.textContent = product.name;
-        row.appendChild(title);
-        if (transferred) {
-            const mark = document.createElement('span');
-            mark.className = 'ark-name-option-done';
-            mark.textContent = 'Siirretty';
-            row.appendChild(mark);
-        }
-        button.appendChild(row);
-        if (product.gradusName && product.gradusName !== product.name) {
-            const note = document.createElement('span');
-            note.className = 'ark-name-option-note';
-            note.textContent = product.gradusName;
-            button.appendChild(note);
-        }
-        if (!transferred) {
-            button.addEventListener('mousedown', (event) => event.preventDefault());
-            button.addEventListener('click', () => {
-                const input = document.getElementById(inputId);
-                if (!input) return;
-                input.value = product.name;
-                input.dataset.arkProductId = product.key;
-                delete input.dataset.arkListDismissed;
-                renderArkNameSuggestions(listId, inputId, arkNameSuggestLists.get(listId) || [], false);
-                input.focus();
-            });
-        }
-        host.appendChild(button);
+    const batches = arkCachedBatches(job);
+    const appendProduct = (product) => {
+        host.appendChild(createArkNameOption(listId, inputId, job, product));
+    };
+    if (!batches.length) {
+        visible.forEach(appendProduct);
+        return;
+    }
+    const known = new Set(batches.map((batch) => batch.id));
+    batches.forEach((batch) => {
+        const group = visible.filter((product) => product.blockId === batch.id);
+        if (!group.length) return;
+        const title = document.createElement('div');
+        title.className = 'ark-name-group-title';
+        title.textContent = batch.name;
+        host.appendChild(title);
+        group.forEach(appendProduct);
     });
+    const loose = visible.filter((product) => !product.blockId || !known.has(product.blockId));
+    if (loose.length) {
+        const title = document.createElement('div');
+        title.className = 'ark-name-group-title';
+        title.textContent = 'Ei erää';
+        host.appendChild(title);
+        loose.forEach(appendProduct);
+    }
+}
+
+function createArkNameOption(listId, inputId, job, product) {
+    const transferred = arkProductAlreadyTransferred(job, product);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = transferred ? 'ark-name-option is-transferred' : 'ark-name-option';
+    button.disabled = transferred;
+    const row = document.createElement('span');
+    row.className = 'ark-name-option-row';
+    const title = document.createElement('span');
+    title.textContent = product.name;
+    row.appendChild(title);
+    if (transferred) {
+        const mark = document.createElement('span');
+        mark.className = 'ark-name-option-done';
+        mark.textContent = 'Siirretty';
+        row.appendChild(mark);
+    }
+    button.appendChild(row);
+    if (product.gradusName && product.gradusName !== product.name) {
+        const note = document.createElement('span');
+        note.className = 'ark-name-option-note';
+        note.textContent = product.gradusName;
+        button.appendChild(note);
+    }
+    if (!transferred) {
+        button.addEventListener('mousedown', (event) => event.preventDefault());
+        button.addEventListener('click', () => {
+            const input = document.getElementById(inputId);
+            if (!input) return;
+            input.value = product.name;
+            input.dataset.arkProductId = product.key;
+            delete input.dataset.arkListDismissed;
+            renderArkNameSuggestions(listId, inputId, arkNameSuggestLists.get(listId) || [], false);
+            input.focus();
+        });
+    }
+    return button;
 }
 
 function showArkNameList(listId, inputId) {
@@ -5682,10 +5830,64 @@ async function refreshArkNameSuggestions(jobInputId, listId, nameInputId) {
     }
     const products = job ? await fetchArkNameProducts(job) : [];
     if ((document.getElementById(jobInputId)?.value.trim() || '') !== job) return;
+    if (job) preloadArkBatchesForJob(job);
     const current = document.getElementById(nameInputId);
     const locked = !!(current && current.dataset.arkProductId);
     const dismissed = current && current.dataset.arkListDismissed === '1';
     renderArkNameSuggestions(listId, nameInputId, products, !locked && !dismissed);
+}
+
+function preloadArkBatchesForJob(jobNumber) {
+    const job = String(jobNumber || '').trim();
+    if (!job || typeof scanQueueBlocks === 'undefined') return;
+    if (scanQueueBlocks.length || scanQueueBlocksJob) return;
+    const batches = arkCachedBatches(job);
+    if (!batches.length) return;
+    scanQueueBlocks = batches.map((batch) => ({ id: batch.id, name: batch.name }));
+    scanQueueBlockDraft = scanQueueBlocks.map((block) => ({ ...block }));
+    scanQueueBlocksJob = job;
+    if (!scanBatchJobNumber) scanBatchJobNumber = job;
+    renderScanTransferQueue();
+}
+
+function arkQueueBlockId(jobNumber, arkProductId) {
+    const productId = String(arkProductId || '').trim();
+    if (!productId) return null;
+    const product = arkCachedProducts(jobNumber).find((item) => item.key === productId);
+    const blockId = product && product.blockId ? String(product.blockId) : '';
+    if (blockId && scanQueueBlocks.some((block) => block.id === blockId)) return blockId;
+    return null;
+}
+
+async function applyArkProductBlockToProduction(jobNumber, arkProductId, itemName, quantity) {
+    const job = String(jobNumber || '').trim();
+    const productId = String(arkProductId || '').trim();
+    if (!job || !productId) return;
+    await fetchArkNameProducts(job);
+    const product = arkCachedProducts(job).find((item) => item.key === productId);
+    const blockId = product && product.blockId ? String(product.blockId) : '';
+    const batch = arkCachedBatches(job).find((entry) => entry.id === blockId);
+    if (!batch) return;
+
+    const jobBlocks = JSON.parse(localStorage.getItem('jobBlocks') || '{}');
+    const existing = Array.isArray(jobBlocks[job]) ? jobBlocks[job].slice() : [];
+    if (!existing.some((block) => block.id === batch.id)) {
+        existing.push({ id: batch.id, name: batch.name });
+        jobBlocks[job] = existing;
+        localStorage.setItem('jobBlocks', JSON.stringify(jobBlocks));
+    }
+
+    const itemBlocks = JSON.parse(localStorage.getItem('itemBlocks') || '{}');
+    const names = scanQueueSavedNames({ itemName, quantity });
+    let changed = false;
+    names.forEach((name) => {
+        const key = `${job}-${name}`;
+        if (itemBlocks[key]) return;
+        itemBlocks[key] = batch.id;
+        changed = true;
+    });
+    if (changed) localStorage.setItem('itemBlocks', JSON.stringify(itemBlocks));
+    persistMitatBlockState(job);
 }
 
 function bindArkNameSuggestionInputs() {
@@ -20506,7 +20708,7 @@ function syncManualBulkJobLock() {
     refreshArkNameSuggestions('manualBulkJobNumber', 'manualBulkArkNames', 'manualBulkItemName');
 }
 
-function addManualToQueue() {
+async function addManualToQueue() {
     if (!manualBulkEnabled || scannerEnabled) return;
     if (scanBatchActive) {
         showToast('Odota PDF-erän valmistumista ennen lisäystä.', 'warning');
@@ -20554,7 +20756,11 @@ function addManualToQueue() {
     attachKuormaQuote(results);
 
     if (!scanBatchJobNumber) scanBatchJobNumber = jobNumber;
-    const activeBlock = scanQueueBlocks.find(block => block.id === scanQueueActiveBlockId) || null;
+    await fetchArkNameProducts(scanBatchJobNumber);
+    preloadArkBatchesForJob(scanBatchJobNumber);
+    const arkProductId = readArkProductId('manualBulkItemName');
+    const arkBlockId = arkQueueBlockId(scanBatchJobNumber, arkProductId);
+    const activeBlock = scanQueueBlocks.find(block => block.id === (arkBlockId || scanQueueActiveBlockId)) || null;
     scanTransferQueue.push({
         id: scanQueueIdSeq++,
         fileName: '',
@@ -20566,7 +20772,7 @@ function addManualToQueue() {
         calculator: results.calculator || currentCalculator,
         results,
         blockId: activeBlock ? activeBlock.id : null,
-        arkProductId: readArkProductId('manualBulkItemName')
+        arkProductId
     });
 
     const nameEl = document.getElementById('manualBulkItemName');
@@ -21486,7 +21692,7 @@ function writeMittatItems(jobNumber, itemName, itemCount, results, opts) {
     return namesToSave.length;
 }
 
-function acceptScanToQueue() {
+async function acceptScanToQueue() {
     if (!isScanBatchMode()) return;
     const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
 
@@ -21544,8 +21750,12 @@ function acceptScanToQueue() {
     attachKuormaQuote(results);
 
     if (!scanBatchJobNumber) scanBatchJobNumber = jobNumber;
+    await fetchArkNameProducts(scanBatchJobNumber);
+    preloadArkBatchesForJob(scanBatchJobNumber);
 
-    const activeBlock = scanQueueBlocks.find(block => block.id === scanQueueActiveBlockId) || null;
+    const arkProductId = readArkProductId('scanItemName');
+    const arkBlockId = arkQueueBlockId(scanBatchJobNumber, arkProductId);
+    const activeBlock = scanQueueBlocks.find(block => block.id === (arkBlockId || scanQueueActiveBlockId)) || null;
     const file = scanBatchFiles[scanBatchIndex];
     scanTransferQueue.push({
         id: scanQueueIdSeq++,
@@ -21558,7 +21768,7 @@ function acceptScanToQueue() {
         calculator: (results && results.calculator) || currentCalculator,
         results,
         blockId: activeBlock ? activeBlock.id : null,
-        arkProductId: readArkProductId('scanItemName')
+        arkProductId
     });
     resetScanMerge();
 
@@ -22667,7 +22877,7 @@ function showScanReview(parsed, canvas) {
     calculateFromScanReview();
 }
 
-function applyScanResult() {
+async function applyScanResult() {
     if (isScanBatchMode()) {
         acceptScanToQueue();
         return;
@@ -22727,12 +22937,14 @@ function applyScanResult() {
     attachKuormaQuote(results);
 
     const saved = writeMittatItems(jobNumber, itemName, quantity, results, { silentMerge: false });
+    const arkProductId = readArkProductId('scanItemName');
     linkArkGradusNames([{
         jobNumber,
-        arkProductId: readArkProductId('scanItemName'),
+        arkProductId,
         itemName,
         quantity
     }]);
+    await applyArkProductBlockToProduction(jobNumber, arkProductId, itemName, quantity);
     dualWriteMitatState(jobNumber);
     syncMitatInputsToFirestore(jobNumber);
     closeScanReview();

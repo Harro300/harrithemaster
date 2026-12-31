@@ -10,8 +10,8 @@
     <title>Gradus</title>
     <link rel="icon" type="image/svg+xml" href="gradus-icon.svg?v=20260609R2">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=20261226R2">
-    <link rel="stylesheet" href="ark-skanneri.css?v=20261225R1">
+    <link rel="stylesheet" href="styles.css?v=20261231R2">
+    <link rel="stylesheet" href="ark-skanneri.css?v=20261231R3">
 </head>
 <body>
     <a href="#calculatorScreen" class="skip-link">Siirry sisältöön</a>
@@ -955,7 +955,21 @@
                                 <section id="arkScanReview" class="arkScan-paneeli arkScan-tarkistus" style="display:none;">
                                     <div class="arkScan-tarkistus-otsake">
                                         <h2 class="arkScan-tieto">Tarkistus</h2>
-                                        <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanCopyBtn">Kopioi rivit</button>
+                                        <div class="arkScan-tarkistus-napit">
+                                            <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanSplitBtn" aria-expanded="false" aria-controls="arkScanBatchPanel">Jaa eriin</button>
+                                            <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanCopyBtn">Kopioi rivit</button>
+                                        </div>
+                                    </div>
+                                    <div id="arkScanBatchPanel" class="arkScan-era-paneeli" hidden>
+                                        <label class="arkScan-kentta" for="arkScanBatchCount">
+                                            Erien määrä
+                                            <input type="number" id="arkScanBatchCount" min="2" max="20" value="2">
+                                        </label>
+                                        <div id="arkScanBatchFields"></div>
+                                        <div class="arkScan-era-paneeli-toiminnot">
+                                            <button type="button" class="arkScan-nappi-haamu arkScan-nappi-pieni" id="arkScanBatchCancelBtn">Peruuta</button>
+                                            <button type="button" class="arkScan-nappi-paa arkScan-nappi-pieni" id="arkScanBatchConfirmBtn">Hyväksy</button>
+                                        </div>
                                     </div>
                                     <span id="arkScanSummary" class="arkScan-kehys-vihje"></span>
                                     <div id="arkScanPending">
@@ -964,6 +978,7 @@
                                     </div>
                                     <div id="arkScanQueue">
                                         <div class="arkScan-result-section-label">Hyväksytyt</div>
+                                        <div id="arkScanQueueBatches" class="arkScan-era-napit" hidden></div>
                                         <div id="arkScanQueueList" class="arkScan-result-list"></div>
                                         <div class="arkScan-toiminnot">
                                             <button type="button" class="arkScan-nappi-paa arkScan-nappi-pieni" id="arkScanTransferBtn" hidden>Siirrä Gradukseen</button>
@@ -4726,9 +4741,9 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.0/tesseract.min.js"></script>
 
     <script src="floorplan-scanner.js?v=20261231R2"></script>
-    <script src="ark-skanneri.js?v=20261229R2"></script>
+    <script src="ark-skanneri.js?v=20261231R3"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    <script src="app.js?v=20261229R1"></script>
+    <script src="app.js?v=20261231R3"></script>
     <script src="kuorma-kapasiteetti.js?v=20261119R2"></script>
     <script src="yleistaulukko.js?v=20261223R1"></script>
     <script src="tuotantoketju.js?v=20261226R4"></script>
