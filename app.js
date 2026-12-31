@@ -5400,17 +5400,20 @@ function renderArkTiedostoLista() {
             arkTiedostoOpenJob = arkTiedostoOpenJob === row.jobNumber ? null : row.jobNumber;
             renderArkTiedostoLista();
         });
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'ark-tiedosto-poista';
-        remove.textContent = '×';
-        remove.setAttribute('aria-label', `Poista ARK-tiedosto ${row.jobNumber}`);
-        remove.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            deleteArkTiedosto(row.jobNumber, row.docId);
-        });
-        rowEl.append(button, remove);
+        rowEl.appendChild(button);
+        if (isAdmin) {
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'ark-tiedosto-poista';
+            remove.textContent = '×';
+            remove.setAttribute('aria-label', `Poista ARK-tiedosto ${row.jobNumber}`);
+            remove.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                deleteArkTiedosto(row.jobNumber, row.docId);
+            });
+            rowEl.appendChild(remove);
+        }
         host.appendChild(rowEl);
     });
 }
@@ -5454,6 +5457,10 @@ async function collectArkTiedostoDeleteTargets(job, docId) {
 async function deleteArkTiedosto(jobNumber, docId) {
     const job = String(jobNumber || '').trim();
     if (!job) return;
+    if (!isAdmin) {
+        showToast('Vain admin voi poistaa ARK-tiedoston.', 'warning');
+        return;
+    }
     if (!confirm(`Poistetaanko työnumeron ${job} ARK-tiedosto?`)) return;
     const fb = window.firebase;
     if (!fb || !fb.db || !fb.doc || !fb.getDoc || typeof fb.deleteDoc !== 'function') {
@@ -5487,7 +5494,7 @@ async function deleteArkTiedosto(jobNumber, docId) {
     } catch (error) {
         console.error('ARK-tiedoston poisto epäonnistui:', error);
         const denied = error && (error.code === 'permission-denied' || String(error.message || '').includes('permission'));
-        showToast(denied ? 'Firestore esti ARK-tiedoston poiston. Julkaise säännöt, joissa henkilöstö saa poistaa ARK-tiedoston.' : 'ARK-tiedoston poisto epäonnistui.', 'error');
+        showToast(denied ? 'Vain admin voi poistaa ARK-tiedoston.' : 'ARK-tiedoston poisto epäonnistui.', 'error');
         await loadArkTiedostoLista();
     }
 }
