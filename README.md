@@ -2,8 +2,8 @@
 
 Teräsovi- ja ikkunatuotteiden **mittalaskenta** ja **tuotannon työnhallinta** yhdessä selainsovelluksessa. Sovellus on tarkoitettu yhden tehtaan sisäiseen käyttöön: kaikki kirjautuneet käyttäjät näkevät saman tuotantotilan reaaliajassa.
 
-**Tekijänoikeus © 2026 Harro300. Kaikki oikeudet pidätetään.**  
-Gradus on Harro300:n omistama ohjelmisto. Lähdekoodia ei ole lisensoitu avoimeksi lähdekoodiksi. Katso [LICENSE](LICENSE).
+**Tekijänoikeus © 2026 Harri Väisänen. Kaikki oikeudet pidätetään.**  
+Gradus on Harri Väisäsen omistama ohjelmisto. Lähdekoodia ei ole lisensoitu avoimeksi lähdekoodiksi. Katso [LICENSE](LICENSE).
 
 ## Mitä sovellus tekee?
 
@@ -337,8 +337,8 @@ Nosta versiota aina kun `app.js` tai `styles.css` muuttuu merkittävästi.
 
 ## Tekijänoikeus
 
-Copyright © 2026 Harro300. All rights reserved.
+Copyright © 2026 Harri Väisänen. All rights reserved.
 
-Gradus ja sen lähdekoodi kuuluvat Harro300:lle. Julkinen GitHub-repo ja GitHub Pages -julkaisu eivät anna lupaa kopioida, muuttaa, levittää tai ottaa ohjelmistoa omaan jatkokehitykseen. Käyttö on sallittu vain tekijänoikeuden haltijan luvalla.
+Gradus ja sen lähdekoodi kuuluvat Harri Väisäselle. Julkinen GitHub-repo ja GitHub Pages -julkaisu eivät anna lupaa kopioida, muuttaa, levittää tai ottaa ohjelmistoa omaan jatkokehitykseen. Käyttö on sallittu vain tekijänoikeuden haltijan luvalla.
 
 Tarkemmat ehdot: [LICENSE](LICENSE).  

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "license": "UNLICENSED",
-  "author": "Harro300",
+  "author": "Harri Väisänen",
   "type": "module",
   "scripts": {
     "dev": "vite",

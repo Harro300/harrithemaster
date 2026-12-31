@@ -1,4 +1,4 @@
-// Copyright © 2026 Harro300. All rights reserved.
+// Copyright © 2026 Harri Väisänen. All rights reserved.
 // Gradus is proprietary software. Unauthorized copying, modification, or distribution is prohibited.
 // See LICENSE.
 
