@@ -286,13 +286,58 @@
         var upward = picked.length > 0 && picked.every(function (it) {
             return it.vertical && it.readsUp;
         });
-        picked.sort(function (a, b) {
-            if (Math.abs(a.y - b.y) > 4) return upward ? b.y - a.y : a.y - b.y;
-            return a.x - b.x;
-        });
+        if (upward) {
+            picked = orderUpwardColumns(picked);
+        } else {
+            picked.sort(function (a, b) {
+                if (Math.abs(a.y - b.y) > 4) return a.y - b.y;
+                return a.x - b.x;
+            });
+        }
         return picked.map(function (it) {
             return String(it.text || '').trim();
         }).filter(Boolean).join(' ');
+    }
+
+    function itemCenterX(it) {
+        return (it.x || 0) + (it.w || 0) / 2;
+    }
+
+    function itemCenterY(it) {
+        return (it.y || 0) + (it.h || 0) / 2;
+    }
+
+    function orderUpwardColumns(picked) {
+        var widths = picked.map(function (it) {
+            return Math.max(it.w || 0, 6);
+        }).sort(function (a, b) { return a - b; });
+        var typical = widths[Math.floor(widths.length / 2)] || 8;
+        var threshold = Math.max(4, typical * 0.55);
+        var byX = picked.slice().sort(function (a, b) {
+            return itemCenterX(a) - itemCenterX(b);
+        });
+        var columns = [];
+        byX.forEach(function (it) {
+            var cx = itemCenterX(it);
+            var column = columns.length ? columns[columns.length - 1] : null;
+            if (!column || Math.abs(cx - column.x) > threshold) {
+                column = { x: cx, items: [] };
+                columns.push(column);
+            }
+            column.items.push(it);
+            var sum = 0;
+            column.items.forEach(function (word) { sum += itemCenterX(word); });
+            column.x = sum / column.items.length;
+        });
+        columns.sort(function (a, b) { return a.x - b.x; });
+        var ordered = [];
+        columns.forEach(function (column) {
+            column.items.sort(function (a, b) {
+                return itemCenterY(b) - itemCenterY(a);
+            });
+            ordered = ordered.concat(column.items);
+        });
+        return ordered;
     }
 
     function totalChars(items) {
