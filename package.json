@@ -1,6 +1,9 @@
 {
   "name": "terasovi-mittalaskuri",
   "version": "1.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "Harro300",
   "type": "module",
   "scripts": {
     "dev": "vite",

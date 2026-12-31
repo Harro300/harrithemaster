@@ -1,3 +1,7 @@
+// Copyright © 2026 Harro300. All rights reserved.
+// Gradus is proprietary software. Unauthorized copying, modification, or distribution is prohibited.
+// See LICENSE.
+
 // Global state
 let currentCalculator = '';
 let mergeMode = false;

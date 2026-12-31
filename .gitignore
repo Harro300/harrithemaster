@@ -61,6 +61,9 @@ projects/*/*
 !gradus-logo-dark.svg
 !gradus-icon.svg
 
+# Copyright / ownership notice
+!LICENSE
+
 # Kuorma/kapasiteetti-sivu
 !kuorma-kapasiteetti.js
 !yleistaulukko.js
