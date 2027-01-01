@@ -3380,6 +3380,27 @@ function updateCalculatorButtonVisibility() {
     });
 }
 
+function placeKickPlateHeightField() {
+    const row = document.getElementById('calculatorInputsRow');
+    const kickPlate = document.getElementById('kickPlateHeightContainer');
+    if (!row || !kickPlate) return;
+
+    const keepFirst = isWindowCalculatorType()
+        && settings.paneCount > 1
+        && settings.kickPlateEnabled;
+
+    if (keepFirst) {
+        if (row.firstElementChild !== kickPlate) {
+            row.insertBefore(kickPlate, row.firstElementChild);
+        }
+        return;
+    }
+
+    if (row.lastElementChild !== kickPlate) {
+        row.appendChild(kickPlate);
+    }
+}
+
 function updateCalculatorInputVisibility() {
     const peittoContainer = document.getElementById('pystypaneliYContainer');
     if (peittoContainer) {
@@ -3388,6 +3409,7 @@ function updateCalculatorInputVisibility() {
 
     if (scannerEnabled) {
         hideScannerSettings();
+        placeKickPlateHeightField();
         return;
     }
     if (verkkoEnabled || isVerkkoCalculatorType()) {
@@ -3403,6 +3425,7 @@ function updateCalculatorInputVisibility() {
         if (kickPlateContainer) kickPlateContainer.style.display = 'none';
         if (paneInputsContainer) paneInputsContainer.style.display = '';
         if (paneCountSetting) paneCountSetting.style.display = '';
+        placeKickPlateHeightField();
         return;
     }
     const isWindowCalculator = isWindowCalculatorType();
@@ -3458,6 +3481,8 @@ function updateCalculatorInputVisibility() {
         const showUmpivasikka = isPariovi && !settings.umpioviEnabled;
         umpivasikkaSettingEl.style.display = showUmpivasikka ? '' : 'none';
     }
+
+    placeKickPlateHeightField();
 }
 
 function bindSettingsLiveUpdateHandlers() {
